@@ -11,12 +11,12 @@
 typedef int Window, Layer, GBitmap, BitmapLayer, GContext, TimeUnits, AccelAxisType;
 typedef struct { uint8_t charge_percent; bool is_charging, is_plugged; } BatteryChargeState;
 #define TEST_BACKLIGHT 1
-enum { MINUTE_UNIT, SECOND_UNIT, APP_MSG_OK, TUPLE_BYTE_ARRAY,
+enum { MINUTE_UNIT, SECOND_UNIT, APP_MSG_OK, TUPLE_BYTE_ARRAY, TUPLE_INT, TUPLE_UINT,
        RESOURCE_ID_BG_IMAGE_BW_SCREEN, RESOURCE_ID_BG_IMAGE_BW, RESOURCE_ID_ICON8 };
 enum { MESSAGE_KEY_JSReady, MESSAGE_KEY_Configured, MESSAGE_KEY_MotionData,
        MESSAGE_KEY_STATEmemory, MESSAGE_KEY_STATEshowing_attention_icon,
        MESSAGE_KEY_UseSeconds, MESSAGE_KEY_SwapScreens, MESSAGE_KEY_MotionMode,
-       MESSAGE_KEY_RequestState, MESSAGE_KEY_Draws, KEY_COUNT };
+       MESSAGE_KEY_RequestState, MESSAGE_KEY_Draws, MESSAGE_KEY_DialPrefs, KEY_COUNT };
 
 // Timers are one-shot. Callbacks run at their deadline and can re-arm themselves.
 typedef struct { unsigned due; void (*callback)(void *); void *data; } AppTimer;
@@ -57,7 +57,7 @@ static void elapse(unsigned delay) {
 
 typedef struct {
   unsigned type, length;
-  union { uint8_t uint8, data[464]; } value[1];
+  union { uint8_t uint8, data[464]; uint16_t uint16; uint32_t uint32; } value[1];
 } Tuple;
 typedef struct { Tuple field[KEY_COUNT]; } DictionaryIterator;
 static Tuple *dict_find(DictionaryIterator *it, int key) {
@@ -138,12 +138,15 @@ static int app_message_outbox_send(void) {
 #define layer_add_child(layer,...) ((void)(layer))
 #define layer_destroy(...) ((void)0)
 #define layer_mark_dirty(...) ((void)0)
-#define graphics_context_set_fill_color(...) ((void)0)
-#define graphics_context_set_stroke_color(...) ((void)0)
-#define graphics_context_set_compositing_mode(...) ((void)0)
-#define graphics_draw_circle(...) ((void)0)
-#define graphics_draw_bitmap_in_rect(...) ((void)0)
-#define GRect(x,y,w,h) ((void)(x), (void)(y))
+
+typedef int GColor, GTextAlignment;
+typedef struct { int16_t x, y, w, h; } GRect;
+enum { GColorBlack, GColorWhite, GTextAlignmentLeft, GTextAlignmentCenter, GTextAlignmentRight };
+#define GColorFromHEX(value) (value)
+#define GRect(x,y,w,h) ((GRect){(x),(y),(w),(h)})
+#define graphics_context_set_fill_color(ctx,c) ((void)(c))
+#define graphics_context_set_text_color(ctx,c) ((void)(c))
+#define graphics_draw_text(ctx,text,font,rect,flow,align,extra) ((void)(text),(void)(rect),(void)(align))
 #define graphics_fill_rect(ctx,rect,...) ((void)(rect))
 
 #endif

@@ -2,7 +2,7 @@
 
 // These fields are local to the phone. Clay and the live page share their
 // values. The native app receives just the packed DialPrefs setting.
-var dial = [
+var commonDial = [
   { key: 'ClockFormat', bit: 5, label: 'Formato ora', choices: ['Come sul Pebble', '24 ore', '12 ore'] },
   { key: 'LeadingZero', bit: 7, label: 'Zero iniziale nelle ore', initial: true },
   { key: 'DateView', bit: 2, label: 'Data',
@@ -11,7 +11,9 @@ var dial = [
   { key: 'BatteryView', bit: 0, label: 'Batteria sul quadrante',
     choices: ['Icona e percentuale', 'Solo icona', 'Solo percentuale', 'Nascosta'] },
   { key: 'LowPower', bit: 20, label: 'Nascondi i secondi al 20% o meno', initial: false,
-    description: 'Si applica quando il Pebble è scollegato dal caricatore.' },
+    description: 'Si applica quando il Pebble è scollegato dal caricatore.' }
+];
+var dial = commonDial.concat([
   { key: 'Accent', bit: 8, label: 'Colore dei dettagli',
     choices: ['Menta', 'Bianco', 'Cielo', 'Ambra', 'Corallo', 'Lilla'] },
   { key: 'InfoView', bit: 11, label: 'Informazioni sul pet',
@@ -22,7 +24,11 @@ var dial = [
   { key: 'PetVibration', bit: 13, label: 'Vibra quando il pet ti cerca', initial: true },
   { key: 'DisconnectVibe', bit: 17, label: 'Vibra alla disconnessione', initial: false },
   { key: 'HourlyVibe', bit: 18, label: 'Vibra a ogni ora', initial: false }
-];
+]);
+
+function dialFields(modern) {
+  return modern ? dial : commonDial;
+}
 
 function dialItem(field, value) {
   var item = { type: field.choices ? 'select' : 'toggle', messageKey: field.key,
@@ -34,7 +40,7 @@ function dialItem(field, value) {
   return item;
 }
 
-module.exports = function (settings, modern) {
+module.exports = function (settings, modern, light) {
   var sections = [
     { type: 'heading', defaultValue: 'Beeplet' },
     {
@@ -105,12 +111,22 @@ module.exports = function (settings, modern) {
     },
     { type: 'submit', defaultValue: 'Salva' }
   ];
-  if (modern) sections.splice(2, 0, {
+  if (!modern) {
+    sections[1].items = sections[1].items.filter(function (item) {
+      if (item.messageKey === 'MotionMode' && !light) {
+        item.options = item.options.filter(function (mode) { return +mode.value < 3; });
+        if (+item.defaultValue >= 3) item.defaultValue = '0';
+        item.description = 'Sempre in movimento consuma di più. Il sync resta al minuto.';
+      }
+      return ['Style', 'SecondLook', 'Weather'].indexOf(item.messageKey) === -1;
+    });
+  }
+  sections.splice(2, 0, {
     type: 'section',
-    items: [{ type: 'heading', defaultValue: 'Aspetto e avvisi' }].concat(
-      dial.map(function (field) { return dialItem(field, settings[field.key]); }))
+    items: [{ type: 'heading', defaultValue: modern ? 'Aspetto e avvisi' : 'Ora, data e batteria' }].concat(
+      dialFields(modern).map(function (field) { return dialItem(field, settings[field.key]); }))
   });
   return sections;
 };
 
-module.exports.dial = dial;
+module.exports.dialFields = dialFields;

@@ -461,18 +461,51 @@ test('invalid dial fields cannot spill into adjacent options or enable extra vib
   assert.equal(p.timers.length, 0);
 });
 
-test('legacy watches keep their existing settings packet and preserve modern preferences for later', () => {
-  const p = phone({...valid, BatteryView:2, LowPower:true}, false, 'flint');
-  assert.equal('DialPrefs' in p.sent[0], false);
-  p.ack();
-  assert.equal('BatteryView' in p.config({type:'load'}), false);
-  p.emit('showConfiguration');
-  assert.ok(!p.urls[0].includes('Aspetto e avvisi'));
-  p.config({type:'look', BatteryView:3, LowPower:false, MotionMode:1});
-  assert.equal('DialPrefs' in p.sent.at(-1), false);
-  p.ack();
-  p.save({BatteryView:'3', LowPower:false});
-  assert.equal('DialPrefs' in p.sent.at(-1), false);
-  const next = phone(JSON.parse(p.store.get('TAMATIME_LINK')));
-  assert.equal(next.sent[0].DialPrefs, (1<<20) | 2);
+test('all five smaller platforms share time, date and battery controls without erasing modern options', () => {
+  const hidden = {Style:2, SecondLook:false, Weather:true, Accent:4, InfoView:2,
+    DisconnectView:1, QuietIcon:true, PetVibration:false, DisconnectVibe:true, HourlyVibe:true};
+  const defaults = {BatteryView:0, DateView:0, ClockFormat:0, LeadingZero:true, DateLanguage:0, LowPower:false};
+  const prefs = {BatteryView:3, DateView:7, ClockFormat:2, LeadingZero:false, DateLanguage:1, LowPower:true};
+  const bits = 3 | (7<<2) | (2<<5) | (1<<7) | (1<<14) | (1<<20);
+  const hiddenBits = (4<<8) | (2<<11) | (1<<13) | (1<<15) | (1<<17) | (1<<18) | (1<<19);
+  for (const model of ['aplite', 'basalt', 'chalk', 'diorite', 'flint']) {
+    const p = phone({...valid, ...hidden}, false, model);
+    assert.equal(p.sent[0].DialPrefs, 0, model);
+    p.ack();
+    const view = p.config({type:'load'});
+    for (const [k,v] of Object.entries(defaults)) assert.equal(view[k], v, k);
+    for (const k of Object.keys(hidden)) assert.ok(!(k in view), k);
+    p.emit('showConfiguration');
+    const html = p.urls[0];
+    for (const label of ['Solo icona', 'Solo percentuale', 'Nascosta', 'SAB 26/12', '24 ore',
+      'Zero iniziale', 'Lingua della data', 'Nascondi i secondi']) assert.ok(html.includes(label), label);
+    for (const label of ['Living World', 'Secondo sguardo', 'Meteo Pebble', 'Lilla', 'Vibra a ogni ora', ID])
+      assert.ok(!html.includes(label), label);
+    assert.equal(html.includes('Alla luce'), model === 'flint');
+    const excluded = {Style:0, SecondLook:true, Weather:false, Accent:0, DisconnectVibe:false};
+    assert.ok(p.config({type:'look', ...prefs, ...excluded, MotionMode:1}).ok);
+    assert.equal(p.sent.at(-1).DialPrefs, bits);
+    assert.equal(p.sent.at(-1).MotionMode, 1);
+    p.ack();
+    const changed = p.config({type:'load'});
+    for (const [k,v] of Object.entries(prefs)) assert.equal(changed[k], v, k);
+    p.save({PebbleID:'', BatteryView:'1', ClockFormat:'1', DateView:'6', ...excluded});
+    const edited = 1 | (6<<2) | (1<<5) | (1<<7) | (1<<14) | (1<<20);
+    assert.equal(p.sent.at(-1).DialPrefs, edited);
+    p.ack();
+    const saved = JSON.parse(p.store.get('TAMATIME_LINK'));
+    assert.equal(phone(saved, false, model).sent[0].DialPrefs, edited);
+    const next = phone(saved, false, 'gabbro');
+    assert.equal(next.sent[0].DialPrefs, edited | hiddenBits);
+    const restored = next.config({type:'load'});
+    for (const [k,v] of Object.entries(hidden)) assert.equal(restored[k], v, k);
+    assert.equal(saved.PebbleID, ID);
+    p.config({type:'look', ...defaults});
+    assert.equal(p.sent.at(-1).DialPrefs, 0);
+    p.ack();
+    p.requests[0].respond({motion:image});
+    assert.deepEqual(p.sent.at(-1), {MotionData:image});
+    assert.equal(p.requests.length, 1);
+    assert.equal(p.timers.length, 0);
+  }
 });

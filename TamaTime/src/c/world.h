@@ -26,7 +26,7 @@ static bool celebrate(void) {
   return s_celebrate && now >= s_celebrate && now - s_celebrate < 60;
 }
 
-static void sky_panel(GContext *ctx, const struct tm *tm, int cx, int top, int h, bool sleeping) {
+static bool sky_panel(GContext *ctx, const struct tm *tm, int cx, int top, int h, int half, bool sleeping) {
   const int m = tm->tm_hour * 60 + tm->tm_min;
   int sunrise = pair16(s_weather+1), sunset = pair16(s_weather+3);
   time_t now = time(NULL);
@@ -45,24 +45,27 @@ static void sky_panel(GContext *ctx, const struct tm *tm, int cx, int top, int h
   GColor ground = night ? GColorFromHEX(0x0055AA) : snow ? GColorWhite :
     season==3 ? GColorFromHEX(0xFFAA55) : GColorFromHEX(0x55FF55);
   GColor pale = night ? GColorFromHEX(0xAAAAFF) : GColorWhite;
-  int x = cx-91, base = top+h;
+  int x = cx-half, base = top+h, w = half*2;
   graphics_context_set_fill_color(ctx,sky);
-  graphics_fill_rect(ctx, GRect(x,top,182,h), 10, GCornersAll);
-  if (h < 58) return;
+  graphics_fill_rect(ctx, GRect(x,top,w,h), 10, GCornersAll);
+  if (h < 58) return night;
   if (night) {
-    for (int i=0;i<13;i++) block(ctx,x+10+(i*31)%162,top+6+(i*17)%27,2,2,pale);
+    for (int i=0;i<13;i++) {
+      int px=x+10+(i*31)%(w-20);
+      if (px<cx-w/5 || px>cx+w/5) block(ctx,px,top+6+(i*17)%27,2,2,pale);
+    }
     glint(ctx,x+38,top+15,pale);
-    glint(ctx,x+145,top+24,pale);
+    glint(ctx,x+w-37,top+24,pale);
     // Eight phases. The terminator moves over a small stepped disc.
     int phase = s_weather[5] & 7;
     for (int j=-3;j<=3;j++) {
       int r = (j==-3 || j==3) ? 5 : (j==-2 || j==2) ? 8 : 10;
       int span = r*(phase>4 ? 8-phase : phase)/2;
-      if (span) block(ctx,x+156+(phase>4 ? -r : r-span),top+16+j*3,span,3,GColorFromHEX(0xFFFFAA));
+      if (span) block(ctx,x+w-26+(phase>4 ? -r : r-span),top+16+j*3,span,3,GColorFromHEX(0xFFFFAA));
     }
   } else if (weather < 3) {
     int t = (m-sunrise)*128/(sunset-sunrise);
-    int sx=x+26+t, sy=top+11+((t-64)*(t-64)*(h-34))/8192;
+    int sx=x+26+t*(w-52)/128, sy=top+11+((t-64)*(t-64)*(h-34))/8192;
     GColor gold = dusk ? GColorFromHEX(0xFFFFAA) : GColorFromHEX(0xFFFF55);
     block(ctx,sx-5,sy-8,10,18,gold);
     block(ctx,sx-9,sy-4,18,10,gold);
@@ -70,13 +73,13 @@ static void sky_panel(GContext *ctx, const struct tm *tm, int cx, int top, int h
   }
   if (!night || weather >= 2) {
     cloud(ctx,x+10,top+16,pale);
-    cloud(ctx,x+142,top+21,pale);
-    if (weather >= 2) cloud(ctx,x+62,top+13,pale);
+    cloud(ctx,x+w-40,top+21,pale);
+    if (weather >= 2) cloud(ctx,cx-29,top+13,pale);
   }
   if (rain || weather >= 6) {
     for (int i=0; i<17; i++) {
-      int px=x+7+(23*i + m/5)%166, py=top+9+(i*11+m)%(h-28);
-      block(ctx,px,py,2,rain?5:2,pale);
+      int px=x+7+(23*i + m/5)%(w-16), py=top+9+(i*11+m)%(h-28);
+      if (px<cx-w/5 || px>cx+w/5) block(ctx,px,py,2,rain?5:2,pale);
     }
   }
   // Layered stepped ridges leave a quiet valley for the 32 x 16 LCD.
@@ -84,20 +87,22 @@ static void sky_panel(GContext *ctx, const struct tm *tm, int cx, int top, int h
     int r = i<15 ? i : 29-i;
     int a = (r < 5 ? 13+3*r : 28-2*(r-5));
     int b = (r < 9 ? 18-r : 9);
-    block(ctx,x+1+i*6,base-6-a,6,a,far);
-    block(ctx,x+1+i*6,base-6-b,6,b,ridge);
+    int l=1+i*(w-2)/30, step=1+(i+1)*(w-2)/30-l;
+    block(ctx,x+l,base-6-a,step,a,far);
+    block(ctx,x+l,base-6-b,step,b,ridge);
   }
-  block(ctx,x+1,base-10,180,4,ground);
-  block(ctx,x+3,base-6,176,3,ground);
-  block(ctx,x+7,base-3,168,3,ground);
+  block(ctx,x+1,base-10,w-2,4,ground);
+  block(ctx,x+3,base-6,w-6,3,ground);
+  block(ctx,x+7,base-3,w-14,3,ground);
   for (int side=-1;side<=1;side+=2) {
-    int tx = cx+side*77;
+    int tx = cx+side*(half-14);
     GColor tree = night ? GColorBlack : GColorFromHEX(0x005555);
     block(ctx,tx-1,base-28,3,19,tree);
     for (int i=0;i<4;i++) block(ctx,tx-2-i*2,base-31+i*4,5+i*4,4,tree);
     if (snow) block(ctx,tx-3,base-32,7,3,GColorWhite);
     if (season==1 || season==2) glint(ctx,tx-side*13,base-11,season==1 ? GColorFromHEX(0xFF55AA) : GColorFromHEX(0xFFFF55));
   }
+  return night;
 }
 
 static void hearts(GContext *ctx, int left, int y, int n, GColor full, GColor blank) {
@@ -111,10 +116,10 @@ static void hearts(GContext *ctx, int left, int y, int n, GColor full, GColor bl
   }
 }
 
-static void details_panel(GContext *ctx,int cx,int top,int h,bool lcd[16][32]) {
+static void details_panel(GContext *ctx,int cx,int top,int h,bool lcd[16][32],int half,GColor paper) {
   int mid=top+h/2;
-  graphics_context_set_fill_color(ctx,GColorFromHEX(0xAAFFFF));
-  graphics_fill_rect(ctx,GRect(cx-91,top,182,h),10,GCornersAll);
+  graphics_context_set_fill_color(ctx,paper);
+  graphics_fill_rect(ctx,GRect(cx-half,top,2*half,h),10,GCornersAll);
   if (h>=70) {
     for (int y=0;y<16;y++) for (int x=0;x<32;x++)
       if (lcd[y][x]) block(ctx,cx-84+2*x,mid-27+2*y,2,2,GColorBlack);
@@ -129,7 +134,7 @@ static void details_panel(GContext *ctx,int cx,int top,int h,bool lcd[16][32]) {
       GColor c=j<s_detail[1+i] ? GColorBlack : GColorFromHEX(0x55AAAA);
       int r=y+10+i*20;
       block(ctx,x,r,10,5,c); block(ctx,x+2,r+5,6,2,c);
-      block(ctx,x+4,r+7,2,2,c); block(ctx,x+4,r,2,2,GColorFromHEX(0xAAFFFF));
+      block(ctx,x+4,r+7,2,2,c); block(ctx,x+4,r,2,2,paper);
     }
   }
   if (h>=70 && s_detail[3]<100 && s_detail[4]<100) {

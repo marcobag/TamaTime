@@ -4,7 +4,6 @@ var Clay = require('@rebble/clay');
 var configuration = require('./config');
 var messageKeys = require('message_keys');
 var SETTINGS = 'TAMATIME_LINK';
-var dial = configuration.dial;
 var options = loadOptions();
 // Clay registers component types at construction. The watch model may only
 // be known at showConfiguration, when unsupported controls are omitted.
@@ -25,14 +24,13 @@ function platform() {
   try { return Pebble.getActiveWatchInfo().platform; } catch (e) { return ''; }
 }
 
-function modernDial() {
-  var model = platform();
+function modernDial(model) {
   return model === 'emery' || model === 'gabbro';
 }
 
-function dialSettings(input) {
+function dialSettings(input, modern) {
   var result = {};
-  dial.forEach(function (field) {
+  configuration.dialFields(modern).forEach(function (field) {
     var value = input[field.key];
     if (field.choices) {
       result[field.key] = typeof value === 'number' && value >= 0 &&
@@ -46,7 +44,7 @@ function dialSettings(input) {
 // and explicit resets both produce an all-zero word. Inputs are sanitized.
 function dialWord(settings) {
   var word = 0;
-  dial.forEach(function (field) {
+  configuration.dialFields(modernDial(platform())).forEach(function (field) {
     var value = settings[field.key];
     word |= (field.choices ? value : +(value !== field.initial)) << field.bit;
   });
@@ -57,7 +55,7 @@ function dialWord(settings) {
 // location. No GPS polling, web keys, independent timers or radio updates.
 function subscribeSky() {
   var enabled = options.Style === 2 && options.Weather && options.APIServerUrl &&
-    ['emery', 'gabbro'].indexOf(platform()) >= 0 && typeof Pebble.subscribeToSource === 'function';
+    modernDial(platform()) && typeof Pebble.subscribeToSource === 'function';
   if (!enabled) {
     ++skyVersion;
     if (skySource) { try { skySource.unsubscribe(); } catch (e) {} }
@@ -132,7 +130,8 @@ function clean(input) {
     id = '';
   }
   var mode = Number(input.MotionMode);
-  return Object.assign(dialSettings(input), {
+  // Keep the entire profile on the phone when switching watch models.
+  return Object.assign(dialSettings(input, true), {
     APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 || mode === 3 || mode === 4 ? mode : 0,
     UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
     Style: input.Style === 2 ? 2 : input.Style === 0 || (input.Style === undefined && input.Studio === false) ? 0 : 1,
@@ -168,9 +167,8 @@ function flush() {
     payload = {
       JSReady: 1, Configured: options.APIServerUrl ? 1 : 0,
       MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens,
-      Studio: options.Style | (options.SecondLook ? 0 : 4)
+      Studio: options.Style | (options.SecondLook ? 0 : 4), DialPrefs: dialWord(options)
     };
-    if (modernDial()) payload.DialPrefs = dialWord(options);
   } else {
     payload = pendingImage;
     pendingImage = null;
@@ -227,7 +225,7 @@ function screenMessage(data) {
       !(data.motion[1]&6) && value.ContextData[1]<=4 && value.ContextData[2]<=4 ?
       { at: Date.now(), food: value.ContextData[1], joy: value.ContextData[2],
         need: value.ContextData[6], call: !!(data.motion[1]&1) } : null;
-    if (options.Style === 2) value.WeatherData = weatherBytes();
+    if (options.Style === 2 && modernDial(platform())) value.WeatherData = weatherBytes();
     return value;
   }
   // Older Beeplet versions return the full state. Only forward display
@@ -323,7 +321,8 @@ Pebble.addEventListener('appmessage', function (event) {
 });
 
 Pebble.addEventListener('showConfiguration', function () {
-  clay.config = configuration(options, modernDial());
+  var model = platform();
+  clay.config = configuration(options, modernDial(model), model === 'flint');
   clay.meta.accountToken = clay.meta.watchToken = '';
   Pebble.openURL(clay.generateUrl());
 });
@@ -339,8 +338,9 @@ Pebble.addEventListener('webviewclosed', function (event) {
     var url = fields.APIServerUrl.value.trim().replace(/\/+$/, '');
     var id = fields.PebbleID.value.trim();
     if (!id && url === options.APIServerUrl) id = options.PebbleID;
-    var updated = dialSettings(options);
-    if (modernDial()) dial.forEach(function (field) {
+    var modern = modernDial(platform());
+    var updated = dialSettings(options, true);
+    configuration.dialFields(modern).forEach(function (field) {
       var item = fields[field.key];
       if (!item) return;
       var value = item.value;
@@ -352,9 +352,9 @@ Pebble.addEventListener('webviewclosed', function (event) {
     next = clean(Object.assign(updated, {
       APIServerUrl: url, PebbleID: id, MotionMode: fields.MotionMode.value,
       UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value,
-      Style: fields.Style ? +fields.Style.value : fields.Studio ? +fields.Studio.value : options.Style,
-      SecondLook: fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
-      Weather: fields.Weather ? fields.Weather.value === true : options.Weather,
+      Style: modern && fields.Style ? +fields.Style.value : modern && fields.Studio ? +fields.Studio.value : options.Style,
+      SecondLook: modern && fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
+      Weather: modern && fields.Weather ? fields.Weather.value === true : options.Weather,
       PowerHistory: fields.PowerHistory ? fields.PowerHistory.value === true : options.PowerHistory
     }));
     if (url && !next.APIServerUrl) return;
@@ -386,12 +386,15 @@ function applySettings(next) {
 // are pushed to the current face without starting an HTTP request.
 Pebble.addEventListener('configmessage', function (e) {
   var m = e.data || {}, next, id, url;
+  var model = platform(), modern = modernDial(model);
   if (m.type === 'load') {
-    e.respond(Object.assign(modernDial() ? dialSettings(options) : {}, {
+    e.respond(Object.assign(dialSettings(options, modern), modern ? {
+      Style: options.Style, SecondLook: options.SecondLook, Weather: options.Weather
+    } : {}, {
       APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID,
-      Style: options.Style, MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
-      SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory, SecondLook: options.SecondLook,
-      Weather: options.Weather, platform: platform(), lcd: lastLCD,
+      MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
+      SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory,
+      platform: model, lcd: lastLCD,
       power: previewPower && Date.now()-previewPower.at<125000 ? previewPower : null,
       pet: previewPet && Date.now()-previewPet.at<125000 ? previewPet : null}));
     return;
@@ -407,8 +410,9 @@ Pebble.addEventListener('configmessage', function (e) {
       // Older settings pages only know a subset of the fields. Apply an
       // explicit allowlist to keep omitted options and credentials intact.
       var changes = Object.assign({}, options);
-      var keys = ['Style', 'MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory', 'SecondLook', 'Weather'];
-      if (modernDial()) dial.forEach(function (field) { keys.push(field.key); });
+      var keys = ['MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory'];
+      if (modern) keys.push('Style', 'SecondLook', 'Weather');
+      configuration.dialFields(modern).forEach(function (field) { keys.push(field.key); });
       keys.forEach(function (key) {
         if (Object.prototype.hasOwnProperty.call(m, key)) changes[key] = m[key];
       });

@@ -284,6 +284,37 @@ static void alerts(void) {
   assert(!s_step_timer && !s_expiry && buzzes == 2 && sends == before);
 }
 
+static void compact_settings(void) {
+  power(60,false,false);
+  settings_message(true,STILL);
+  receive(0,false);
+  const int before=sends;
+  assert(pet_lcd()[0][7]);
+  DictionaryIterator it={0};
+  option(&it,MESSAGE_KEY_Configured,1);
+  option(&it,MESSAGE_KEY_UseSeconds,1);
+  option(&it,MESSAGE_KEY_SwapScreens,1);
+  Tuple *prefs=&it.field[MESSAGE_KEY_DialPrefs];
+  prefs->type=TUPLE_UINT;
+  prefs->length=4;
+  uint32_t bits=(1u<<20) | (1u<<14) | (1u<<7) | (2u<<5) | (6u<<2) | 3;
+  prefs->value->uint32=bits;
+  prv_inbox_received_handler(&it,NULL);
+  assert(time_units==SECOND_UNIT && !s_time_on_big_screen);
+  assert(!s_prefs.leading_zero && s_prefs.english && s_prefs.date==6 && s_prefs.battery==3);
+  assert(!dial_24h(s_prefs,true) && s_prefs.low_power);
+  power(20,false,false);
+  assert(time_units==MINUTE_UNIT && s_seconds_requested);
+  power(20,false,true);
+  assert(time_units==SECOND_UNIT && !s_step_timer);
+  option(&it,MESSAGE_KEY_SwapScreens,0);
+  prefs->value->uint32=1u<<28; // Ignore an invalid word, still apply the size.
+  prv_inbox_received_handler(&it,NULL);
+  assert(s_time_on_big_screen && pet_lcd()[0][7] && s_has_image);
+  assert((uint32_t)persist_read_int(DIAL_KEY)==bits && sends==before);
+  settings_message(false,STILL);
+}
+
 int main(void) {
   // Cold start with a saved configuration, even if JSReady never arrives.
   persist_write_bool(CONFIGURED_KEY, true);
@@ -301,6 +332,7 @@ int main(void) {
   telemetry();
   automatic();
   alerts();
+  compact_settings();
   deinit();
   assert(!on_tap && !on_light);
   puts("Playback, sync, battery, gestures, backlight, focus, expiry and quiet time OK");

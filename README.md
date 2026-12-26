@@ -5,7 +5,7 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 4.2
+## Beeplet 4.3
 
 Install over the previous builds. The watchface and phone plugin both appear
 as Beeplet in their respective sections. The quick care app is Beeplet Care.
@@ -27,7 +27,26 @@ keeps settings separate per app. Beeplet Care and the plugin require Beeplet
 2.0 or later for plugins and live settings. On the watch, assign Beeplet Care to
 a Quick Launch button. No game, ROM or user data is bundled.
 
-## Time 2 and Round 2 preferences
+## Reading the dial
+
+The clock and the complete 32 × 16 LCD have independent areas. Changing
+the size preserves the last image and its position in the motion sequence.
+The following dimensions are the LCD bounds in native screen pixels.
+
+| Platform | Screen | Originale or compact | Large | Studio / Living World |
+| --- | --- | --- | --- | --- |
+| Aplite, Basalt, Diorite, Flint | 144 × 168 | 96 × 48 | 128 × 64 | — |
+| Chalk | 180 × 180 | 96 × 48 | 128 × 64 | — |
+| Emery | 200 × 228 | 160 × 80 | 192 × 96 | 160 × 80 or 192 × 96 |
+| Gabbro | 260 × 260 | 160 × 80 | 192 × 96 | 192 × 96 or 224 × 112 |
+
+All native layouts use a single LCD buffer. Each uninterrupted horizontal
+run uses one fill. Living World draws the landscape first and adds a one-pixel
+outline around the lit shape. The LCD becomes white with a black border at
+night. There are no extra scene timers or network requests. Reduced-height
+views on Time 2 and Round 2 reserve space for the time before showing details.
+
+## Preferences on all platforms
 
 - Battery icon and percentage, either alone, or neither. Charge history
   has a separate privacy control. Date can be hidden or shown in seven
@@ -36,9 +55,12 @@ a Quick Launch button. No game, ROM or user data is bundled.
 - Energy saving can suspend the second tick at 20% or less while unplugged.
   It automatically restores the configured tick after charging. This is
   independent of local motion playback.
+
+## Additional preferences on Time 2 and Round 2
+
 - Studio and Living World have six accent colors and an automatic,
   heart-first, alerts-only or hidden status line. Originale has two LCD
-  sizes and a stationary egg backplate built from the eight shared masks.
+  sizes and a narrow rim with the eight shared symbols.
   Inactive marks are pre-rendered. The need code lights the corresponding
   tool, an attention request lights the faces, and the five-second stats
   view lights the scale. These are status cues, not interactive buttons.
@@ -77,27 +99,27 @@ empty to disconnect. Never use /pebble for a watchface.
   External power enables continuous playback. These three automatic tiers
   use existing events and pose timers. The mode falls back to gesture on
   watches without the backlight service.
-- **Originale** shows the eight-indicator egg on Time 2 and Round 2. **Studio** is the default on
+- **Originale** frames the LCD with eight indicators on Time 2 and Round 2. **Studio** is the default on
   Time 2 and Round 2. **Living World** adds a native pixel landscape,
   local day/night, approximate lunar phase, seasons and evolution highlights.
   Optional Pebble weather supplies the first location's sky and solar times
   with Location permission. Without it the face uses 06:00 and 18:00.
-  No location is sent to Beeplet. Other platforms keep the classic artwork.
+  No location is sent to Beeplet. Other platforms use a compact high-contrast display.
 - **Uno sguardo ai bisogni** shows confirmed food, joy, age and weight on a wrist
   tap for five seconds on Time 2 and Round 2. Status prioritizes needs over
   sleep, evolution estimates, active sitter and the eight heart indicators.
   Originale keeps the indicator rows visible. The phone settings page previews
   the most recent 32 × 16 LCD when available. Design changes apply live.
-- **Tamagotchi in grande** enlarges the LCD or swaps the two classic displays.
+- **Tamagotchi in grande** enlarges the LCD while keeping the clock readable.
   **Mostra i secondi** is off by default.
 
 The phone fetches on startup, at minute changes and on a new connection.
 The watch replays recent LCD poses locally, without running a second game.
 A visible change in activity, sleep, takeover, pause or insufficient history
 can result in a still at the next sync. Allow a full sync after returning
-from the game. OFFLINE or a circled exclamation indicates unavailable or expired data.
-The last picture remains when updates stop for 125 seconds. Studio and
-Living World show the last valid sync time beside OFFLINE (OFF on compact
+from the game. An offline message or disconnected phone icon can indicate expired data.
+The last picture remains when updates stop for 125 seconds. Originale, Studio and
+Living World can show the last valid sync time beside OFFLINE (OFF on compact
 layouts) if it was received today in this session. The time is kept in RAM.
 The attention
 vibration follows the server flag and respects Quiet Time where supported.
@@ -106,7 +128,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 4.2 keeps the watchface UUID and settings key from versions 2 to 4.1. **Storico batteria**
+Beeplet 4.3 keeps the watchface UUID and settings key from versions 2 to 4.2. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -153,7 +175,8 @@ pebble build
 cd ..
 node --test test/companion.test.cjs
 PBW_PATH=TamaTime/build/TamaTime.pbw node --test test/companion.test.cjs
-node tools/egg.cjs
+cc -std=c99 -Wall -Wextra -Werror test/dial_layout_test.c -o /tmp/beeplet-layout
+/tmp/beeplet-layout
 cc -std=c99 -Wall -Wextra -Werror test/indicators_test.c -o /tmp/beeplet-indicators
 /tmp/beeplet-indicators
 cc -std=c99 -Wall -Wextra -Werror test/dial_prefs_test.c -o /tmp/beeplet-prefs
@@ -165,12 +188,12 @@ cc -std=gnu99 -Wall -Wextra -Werror -Itest/stub test/playback_test.c TamaTime/sr
 ```
 
 Run `node tools/egg.cjs` with a Node.js build with zlib.crc32 before rebuilding
-if you change the glyphs. It generates the four palette resources and embeds
+if you change the glyphs or layout. It generates plates.h, four PNGs and embeds
 the same images in the offline settings page. The input masks are compiled
 from the user-supplied reference, with no source photo in the repository.
 
-The bundle is TamaTime/build/TamaTime.pbw. The legacy artwork, layout,
-clock font and legacy LCD mapping are from upstream. This fork has no
+The bundle is TamaTime/build/TamaTime.pbw. The original screenshots, historic
+artwork and legacy LCD mapping are from upstream. This fork has no
 affiliation with Bandai or Pebble.
 
 ## Optional context

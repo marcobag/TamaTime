@@ -45,22 +45,6 @@
                     "file": "images/app_icon.png"
                 },
                 {
-                    "file": "images/bgBasalt.png",
-                    "name": "BG_IMAGE",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "basalt"
-                    ]
-                },
-                {
-                    "file": "images/bgBasalt_withScreen.png",
-                    "name": "BG_IMAGE_SCREEN",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "basalt"
-                    ]
-                },
-                {
                     "file": "images/eggGabbroNormal.png",
                     "name": "BG_IMAGE",
                     "type": "bitmap",
@@ -90,63 +74,6 @@
                     "type": "bitmap",
                     "targetPlatforms": [
                         "emery"
-                    ]
-                },
-                {
-                    "file": "images/bgChalk.png",
-                    "name": "BG_IMAGE",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "chalk"
-                    ]
-                },
-                {
-                    "file": "images/bgChalk_withScreen.png",
-                    "name": "BG_IMAGE_SCREEN",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "chalk"
-                    ]
-                },
-                {
-                    "file": "images/bgNoColor.png",
-                    "name": "BG_IMAGE_BW",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "aplite",
-                        "diorite",
-                        "flint"
-                    ]
-                },
-                {
-                    "file": "images/bgNoColor_withScreen.png",
-                    "name": "BG_IMAGE_BW_SCREEN",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "aplite",
-                        "diorite",
-                        "flint"
-                    ]
-                },
-                {
-                    "file": "images/8.png",
-                    "name": "ICON8",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "aplite",
-                        "basalt",
-                        "chalk",
-                        "diorite",
-                        "flint"
-                    ]
-                },
-                {
-                    "file": "images/8_eg.png",
-                    "name": "ICON8",
-                    "type": "bitmap",
-                    "targetPlatforms": [
-                        "emery",
-                        "gabbro"
                     ]
                 }
             ]
@@ -188,5 +115,5 @@
             }
         ]
     },
-    "version": "4.2.0"
+    "version": "4.3.0"
 }

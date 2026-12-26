@@ -28,7 +28,15 @@ static void dial_header(GContext *ctx, int cx, int y, int inset, const struct tm
   int mark_x=has_date ? free_right-marks-1 : has_battery ? cx-inset : cx-marks/2;
   if (has_date) {
     int width=(marks ? mark_x : free_right)-cx+inset-1;
-    const bool narrow=width<80 && (s_prefs.date==0 || s_prefs.date==6);
+    // Both status symbols can coincide on the smaller round chord.
+    // Keep a complete date instead of letting the font wrap below the bar.
+    bool long_date=s_prefs.date==0 || s_prefs.date==6 || s_prefs.date==7;
+    const bool narrow=width<86 && long_date;
+    if (long_date && width<64) {
+      DialPrefs shorter=s_prefs;
+      shorter.date=s_prefs.date==0 ? 1 : 3;
+      dial_date(date,sizeof(date),shorter,tm);
+    }
     graphics_context_set_text_color(ctx,tint);
     graphics_draw_text(ctx,date,fonts_get_system_font(narrow?FONT_KEY_GOTHIC_14_BOLD:FONT_KEY_GOTHIC_18_BOLD),
                        GRect(cx-inset,y+(narrow?3:0),single?2*inset:width,24),
