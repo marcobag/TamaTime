@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TamaTime Link</title>
+<style>
+  :root { color-scheme:light dark; --paper:#f3f5f4; --card:#fff; --ink:#14231d; --sub:#506259;
+    --line:#dbe4df; --accent:#006745; --soft:#d9f6e5; --error:#ad1c2a; --switch:#89938e }
+  @media (prefers-color-scheme:dark) {
+    :root { --paper:#0e100f; --card:#1b201d; --ink:#f5faf7; --sub:#afc0b7; --line:#35443d;
+      --accent:#84efba; --soft:#17382b; --error:#ff9eaa; --switch:#647269 }
+  }
+  * { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body { margin:0; color:var(--ink); background:var(--paper); font:1rem/1.35 system-ui,-apple-system,sans-serif }
+  main { max-width:32rem; margin:auto; padding:16px 16px calc(30px + env(safe-area-inset-bottom)) }
+  header,.row,summary { display:flex; align-items:center; justify-content:space-between; gap:12px }
+  header { margin:0 2px 14px; flex-wrap:wrap }
+  h1 { margin:0; font-size:1.55rem; font-weight:750; letter-spacing:-.04em }
+  a { color:var(--accent); text-decoration:none; font-size:.88rem; font-weight:650; padding:8px 0 }
+  fieldset { border:0; padding:0; margin:0; min-width:0 }
+  p,small,figcaption { display:block; font-size:.84rem; color:var(--sub); margin:.3rem 0 0; font-weight:400; line-height:1.43 }
+  figure { margin:0 0 12px; text-align:center }
+  canvas { display:block; height:174px; width:auto; background:#000; margin:auto; border-radius:18px;
+    box-shadow:0 0 0 3px #353d3c,0 0 0 5px #111,0 10px 24px #09191026 }
+  canvas.round { border-radius:50% }
+  figcaption { margin-top:14px; font-size:.8rem }
+  .group,details,section { background:var(--card); border-radius:19px; padding:0 16px; margin-top:14px }
+  .group { padding:5px; border-radius:15px; display:flex; margin-top:10px; gap:3px }
+  .group label { flex:1; position:relative }
+  .group input { position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0 }
+  .group span { display:flex; height:46px; align-items:center; justify-content:center; text-align:center;
+    border-radius:11px; font-size:.88rem; font-weight:650; padding:0 2px }
+  .group input:checked + span,button { background:var(--accent); color:var(--paper) }
+  .group input:focus-visible + span,:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+  .row,summary { min-height:56px; padding:12px 0; font-weight:560 }
+  .row + .row, form { border-top:1px solid var(--line) }
+  .row input { appearance:none; -webkit-appearance:none; width:48px; height:29px; flex:none; margin:0; padding:3px;
+    border-radius:20px; background:var(--switch) }
+  .row input:checked { background:#008653 }
+  .row input:before { content:''; display:block; background:white; width:23px; height:23px; border-radius:50% }
+  .row input:checked:before { transform:translateX(19px) }
+  select,button,input { font:inherit; color:inherit }
+  select { border:0; background:var(--card); min-height:44px; margin:-6px 0; color:var(--accent);
+    font-size:1rem; text-align:right; min-width:0; max-width:60% }
+  #movement { margin-top:-4px; padding-bottom:14px }
+  #feedback { min-height:1.25rem; text-align:center; font-weight:550; color:var(--accent); margin:.5rem 0 }
+  #feedback.error,#linkStatus.error { color:var(--error) }
+  #retry { width:auto; margin:8px auto; display:block; padding:0 18px }
+  summary { list-style:none; cursor:pointer }
+  summary::-webkit-details-marker { display:none }
+  summary:after { content:'＋'; color:var(--sub); font-weight:500 }
+  details[open] summary:after { content:'−' }
+  form { padding:12px 0 16px }
+  form label { display:block; font-weight:600; font-size:.91rem; margin-bottom:16px }
+  form input,button { width:100%; min-height:46px; padding:0 10px; border-radius:12px; font-size:1rem }
+  form input { background:var(--paper); border:1px solid var(--line); margin-top:7px; font-weight:400 }
+  button { border:0; font-weight:650 }
+  button:disabled { opacity:.62 }
+  @media (max-width:350px) { main { padding-inline:10px } .group span { font-size:.81rem } .row { gap:6px } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>TamaTime Link</h1>
+  <a id="jump" href="#connection">Collega</a>
+</header>
+<figure>
+  <canvas id="face" width="400" height="456" role="img" aria-label="Anteprima dello stile"></canvas>
+  <figcaption id="caption">Anteprima del quadrante</figcaption>
+</figure>
+<fieldset id="look" disabled>
+  <div class="group" id="styles" role="radiogroup" aria-label="Stile del quadrante">
+    <label><input type="radio" name="style" value="0"><span>Originale</span></label>
+    <label><input type="radio" name="style" value="1"><span>Studio</span></label>
+    <label><input type="radio" name="style" value="2"><span>Living World</span></label>
+  </div>
+  <p id="feedback" role="status" aria-live="polite">Connessione a Pebble…</p>
+  <button type="button" id="retry" hidden>Riprova</button>
+  <section>
+    <label class="row">Movimento
+      <select id="MotionMode" aria-describedby="movement">
+        <option value="4">Automatico</option>
+        <option value="0">Al gesto del polso</option>
+        <option value="3">Alla luce</option>
+        <option value="1">Sempre</option>
+        <option value="2">Statico</option>
+      </select>
+    </label>
+    <p id="movement"></p>
+    <label class="row" id="climate">
+      <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Senza dati, il paesaggio segue l’ora.</small></span>
+      <input type="checkbox" role="switch" id="Weather">
+    </label>
+  </section>
+  <section>
+    <label class="row"><span>Tamagotchi in grande</span><input type="checkbox" role="switch" id="SwapScreens"></label>
+    <label class="row" id="vitals">
+      <span>Uno sguardo ai bisogni<small>Con un colpetto al polso vedi sazietà, felicità, età e peso per 5 secondi.</small></span>
+      <input type="checkbox" role="switch" id="SecondLook">
+    </label>
+    <label class="row"><span>Mostra i secondi<small>Aggiorna il display ogni secondo.</small></span>
+      <input type="checkbox" role="switch" id="UseSeconds">
+    </label>
+  </section>
+  <section>
+    <label class="row"><span>Storico batteria<small>A ogni sincronizzazione, il tuo server Tama Link riceve carica, modello, impostazioni e attività del quadrante. I dati restano associati al tuo ID per 7 giorni.</small></span>
+      <input type="checkbox" role="switch" id="PowerHistory">
+    </label>
+  </section>
+</fieldset>
+<details id="connection">
+  <summary>Collegamento a Tama Link</summary>
+  <form id="form" autocomplete="off">
+    <fieldset id="access" disabled>
+      <label>Indirizzo del quadrante
+        <input type="url" id="url" maxlength="512" placeholder="https://esempio.it/watchface"
+          autocapitalize="off" spellcheck="false" autocomplete="off">
+        <small>Copia l’indirizzo da Personalizza → Collegamenti Pebble. Deve finire con <code>/watchface</code>. Svuota il campo per scollegarti.</small>
+      </label>
+      <label>ID di TE4P
+        <input type="password" maxlength="512" id="key" placeholder="Incolla x-pebble-id"
+          autocapitalize="off" spellcheck="false" autocomplete="off">
+        <small id="idHint">Usa lo stesso x-pebble-id configurato in TE4P.</small>
+      </label>
+      <button id="submit" type="submit">Salva collegamento</button>
+      <p id="linkStatus" role="status" aria-live="polite"></p>
+    </fieldset>
+  </form>
+</details>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const send = message => Pebble.sendMessage('pkjs', message);
+const flags = ['SwapScreens','UseSeconds','SecondLook','PowerHistory','Weather'];
+const modes = [
+  'Una breve passeggiata quando dai un colpetto al polso.',
+  'Il movimento continua anche con il polso fermo. È la modalità più intensa per la batteria.',
+  'Mostra l’ultima immagine ricevuta, con una sincronizzazione al minuto.',
+  'Il Tamagotchi si muove per 4 secondi quando si accende la retroilluminazione.',
+  'Si muove per 12 secondi al gesto o alla luce. Dal 20% in giù, solo al gesto per 4 secondi. Al 10% si ferma. In carica resta in movimento finché è sveglio.'
+];
+const models = {emery:'Time 2',gabbro:'Round 2',flint:'Pebble 2 Duo',chalk:'Time Round',basalt:'Time',aplite:'Pebble',diorite:'Pebble 2'};
+let savedURL = '', savedID = false, platform = '', lcd = null, modern = true;
+let pending = null, writing = false;
+
+function values() {
+  const look = {type:'look', Style:+document.querySelector('[name=style]:checked').value, MotionMode:+$('MotionMode').value};
+  flags.forEach(id => { look[id] = $(id).checked; });
+  return look;
+}
+
+function feedback(message, error = false) {
+  $('feedback').textContent = message;
+  $('feedback').className = error ? 'error' : '';
+  $('retry').hidden = !error;
+}
+
+// Keep one bridge call in flight and send only the newest complete look next.
+async function save() {
+  pending = values();
+  preview(pending);
+  if (writing) return;
+  writing = true;
+  $('submit').disabled = true;
+  feedback('Invio al Pebble…');
+  let ok = false;
+  while (pending) {
+    const next = pending;
+    pending = null;
+    try { ok = (await send(next)).ok; } catch (e) { ok = false; }
+  }
+  writing = false;
+  $('submit').disabled = false;
+  feedback(ok ? 'Impostazioni salvate' : 'Invio non riuscito.', !ok);
+}
+
+function editConnection() {
+  const url = $('url').value.trim().replace(/\/+$/, '');
+  const keep = savedID && savedURL === url;
+  $('key').required = !!url && !keep;
+  $('key').disabled = !url;
+  $('key').placeholder = keep ? 'ID salvato' : 'Incolla x-pebble-id';
+  $('idHint').textContent = keep ? 'Lascia vuoto per mantenere l’ID salvato.' : 'Usa lo stesso x-pebble-id configurato in TE4P.';
+  $('submit').textContent = !url && savedID ? 'Scollega il quadrante' : 'Salva collegamento';
+  $('linkStatus').textContent = '';
+}
+
+function connection(url, hasId) {
+  savedURL = $('url').value = url || '';
+  savedID = !!hasId;
+  $('key').value = '';
+  $('jump').textContent = savedID ? 'Collegamento' : 'Collega';
+  editConnection();
+}
+
+$('url').oninput = () => { $('key').value = ''; editConnection(); };
+$('jump').onclick = () => { $('connection').open = true; };
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  if ($('access').disabled || writing) return;
+  const url = $('url').value.trim().replace(/\/+$/, '');
+  $('access').disabled = $('look').disabled = true;
+  const status = $('linkStatus');
+  status.textContent = 'Salvataggio…';
+  status.className = '';
+  try {
+    const result = await send({type:'connect', APIServerUrl:url, PebbleID:url ? $('key').value.trim() : ''});
+    if (!result.ok) throw new Error();
+    if (url !== savedURL || $('key').value) lcd = null;
+    connection(url, result.hasId);
+    preview(values());
+    status.textContent = result.hasId ? 'Collegamento salvato.' : 'Quadrante scollegato.';
+  } catch (e) {
+    status.className = 'error';
+    status.textContent = 'Controlla indirizzo e ID, poi riprova.';
+  } finally { $('access').disabled = $('look').disabled = false; }
+};
+
+async function load() {
+  feedback('Connessione a Pebble…');
+  try {
+    const settings = await send({type:'load'});
+    platform = settings.platform;
+    modern = !platform || platform === 'gabbro' || platform === 'emery';
+    $('styles').hidden = $('vitals').hidden = !modern;
+    const light = modern || platform === 'flint';
+    for (const opt of $('MotionMode').options) {
+      opt.hidden = opt.disabled = !light && +opt.value >= 3;
+    }
+    const style = modern && [1,2].includes(settings.Style) ? settings.Style : 0;
+    document.querySelector('[name=style][value="' + style + '"]').checked = true;
+    $('MotionMode').value = String(!light && settings.MotionMode >= 3 ? 0 : settings.MotionMode);
+    flags.forEach(id => { $(id).checked = !!settings[id]; });
+    lcd = Array.isArray(settings.lcd) && settings.lcd.length === 64 ? settings.lcd : null;
+    connection(settings.APIServerUrl, settings.hasId);
+    $('connection').open = !savedID;
+    preview(values());
+    $('access').disabled = $('look').disabled = false;
+    feedback('Le modifiche si applicano subito.');
+  } catch (e) {
+    feedback('Riapri le impostazioni da Pebble.', true);
+    $('look').disabled = false;
+    $('styles').hidden = true;
+    $('look').querySelectorAll('section').forEach(section => { section.hidden = true; });
+  }
+}
+$('look').onchange = save;
+$('retry').onclick = () => {
+  if ($('access').disabled) {
+    $('look').querySelectorAll('section').forEach(section => { section.hidden = false; });
+    load();
+  } else save();
+};
+
+// A static preview. No network, timer or simulated pet. Paint the 32×16 LCD
+// from the last sync if the phone has it. Do not invent charge or heart values.
+const digits = [
+  [30,63,51,51,51,51,51,51,63,30], [6,14,30,6,6,6,6,6,31,31],
+  [30,63,51,3,7,14,28,56,63,63], [62,63,3,3,30,31,3,3,63,62],
+  [7,15,27,51,51,51,63,63,3,3], [63,63,48,48,62,63,3,51,63,30],
+  [30,63,48,48,62,63,51,51,63,30], [63,63,3,7,6,14,12,12,24,24],
+  [30,63,51,51,30,63,51,51,63,30], [30,63,51,51,63,31,3,3,63,30]
+];
+
+function preview(look) {
+  const round = platform === 'gabbro' || platform === 'chalk';
+  const base = $('face');
+  const w = round ? 260 : 200, h = round ? 260 : 228, cx = w / 2;
+  base.width = w * 2;
+  base.height = h * 2;
+  base.classList.toggle('round', round);
+  $('climate').hidden = !modern || look.Style !== 2;
+  $('movement').textContent = modes[look.MotionMode];
+  $('caption').textContent = 'Anteprima · ' + (models[platform] || 'Pebble') + (lcd ? ' · Ultima immagine' : '');
+  const ctx = base.getContext('2d');
+  ctx.scale(2, 2);
+  const mint = '#85efbc';
+  const date = new Date();
+  const two = n => String(n).padStart(2,'0');
+  const hh = two(date.getHours()), mm = two(date.getMinutes());
+  const big = look.SwapScreens;
+  function rect(x,y,width,height,color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x,y,width,height);
+  }
+  function text(value,x,y,color,size,align='center') {
+    ctx.fillStyle = color;
+    ctx.font = 'bold ' + size + 'px monospace';
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(value,x,y);
+  }
+  function clock(y,sx,sy,color,dot) {
+    const positions = [-15,-8,2,9];
+    Array.from(hh + mm).forEach((n,i) => {
+      digits[+n].forEach((bits,row) => {
+        for (let j = 0; j < 6; j++) if (bits & (32 >> j)) rect(cx + (positions[i]+j)*sx,y+row*sy,sx,sy,color);
+      });
+    });
+    [2,6].forEach(k => rect(cx-sx+1,y+k*sy,2*sx-1,2*sy-1,dot));
+  }
+  function pet(y,s,ink) {
+    if (!lcd) return text(savedID ? 'IN ATTESA' : 'TAMA LINK',cx,y,ink,s < 3 ? 10 : 14);
+    for (let i=0;i<512;i++) if (lcd[i>>3] & (128 >> (i&7))) {
+      rect(cx+((i%32)-16)*s,y+((i>>5)-8)*s,Math.max(2,s-1),Math.max(2,s-1),ink);
+    }
+  }
+  if (!look.Style) {
+    rect(0,0,w,h,'#135276');
+    const y = round ? 42 : 25;
+    rect(cx-87,y+12,174,166,'#1e3e5a');
+    rect(cx-80,y+16,160,154,'#fff6d8');
+    rect(cx-74,y+49,148,88,'#f8e6e9');
+    for (const row of [y+20,y+142]) {
+      for (let j=0;j<4;j++) {
+        const color = j%2 ? '#f4c5d3' : '#c4e6ed';
+        rect(cx-67+36*j,row+6,25,11,color);
+        rect(cx-62+36*j,row+2,15,19,color);
+      }
+    }
+    rect(cx-51,y-10,102,55,'#49566a');
+    rect(cx-47,y-6,94,47,'#fff6d8');
+    if (big) {
+      clock(y+2,2,2,'#121518','#121518');
+      pet(y+92,5,'#121518');
+    } else {
+      pet(y+16,2,'#121518');
+      clock(y+60,5,5,'#121518','#121518');
+    }
+    if (look.UseSeconds) text(':'+two(date.getSeconds()),cx,y+(big ? 32 : 125),'#121518',12);
+    return;
+  }
+  rect(0,0,w,h,'#000');
+  if (round) {
+    for (const side of [-1,1]) for (let i=-4; i<=4; i++) {
+      rect(cx+side*(120-i*i)-(i ? 2 : 4),129+15*i,i ? 5 : 9,3,i ? '#555' : mint);
+    }
+  }
+  const header = round ? 27 : 14, inset = round ? 71 : 87;
+  const day = ['DOM','LUN','MAR','MER','GIO','VEN','SAB'][date.getDay()];
+  const month = ['GEN','FEB','MAR','APR','MAG','GIU','LUG','AGO','SET','OTT','NOV','DIC'][date.getMonth()];
+  text(day+' '+date.getDate()+' '+month,cx-inset,header,mint,13,'left');
+  rect(cx+inset-20,header-5,18,10,'white');
+  rect(cx+inset-18,header-3,14,6,'#000');
+  rect(cx+inset-2,header-2,2,4,'white');
+  text('–%',cx+inset-25,header,'white',13,'right');
+  clock(header+23,big ? 5 : 6,big ? 5 : 6,'white',mint);
+  const y = header + (big ? 86 : 96), ph = big ? 94 : 78;
+  ctx.save();
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(cx-91,y,182,ph,12);
+  else ctx.rect(cx-91,y,182,ph);
+  ctx.clip();
+  rect(cx-91,y,182,ph,'#c7efcb');
+  let ink = '#070e14';
+  if (look.Style === 2) {
+    const hr = date.getHours();
+    const night = hr >= 18 || hr < 6;
+    const dusk = hr >= 17 || hr < 7;
+    const season = Math.floor(((date.getMonth()+1)%12)/3), snow = date.getMonth() === 11;
+    const sky = night ? '#000055' : dusk ? '#ffaaaa' : '#55aaff';
+    rect(cx-91,y,182,ph,sky);
+    for (let i=0;i<14;i++) {
+      if (night) rect(cx-84+((i*37)%165),y+5+((i*19)%39),2,2,'#ffffff');
+    }
+    if (night) {
+      rect(cx+53,y+10,18,13,'#ffffaa');
+      rect(cx+56,y+7,12,19,'#ffffaa');
+      rect(cx+60,y+6,16,14,sky);
+      ink = '#ffffdc';
+    } else {
+      const sun = Math.floor((hr-6+date.getMinutes()/60)*128/12)-64;
+      const sy = y+10+Math.round(sun*sun*(ph-34)/8192);
+      rect(cx+sun-9,sy-5,18,12,'#ffff55');
+      rect(cx+sun-5,sy-8,10,18,'#ffff55');
+      for (const x of [cx-82,cx+49]) {
+        rect(x,y+21,32,5,'#fff');
+        rect(x+4,y+17,24,7,'#fff');
+        rect(x+10,y+13,12,8,'#fff');
+      }
+    }
+    for (let i=0;i<30;i++) {
+      const x = cx-90+6*i, r = Math.min(i,29-i);
+      const hill = 6+(r<5 ? 13+3*r : 28-2*(r-5)), ridge = 6+Math.max(9,18-r);
+      rect(x,y+ph-hill,6,hill,night ? '#5500aa' : dusk ? '#aa55aa' : '#aaaaff');
+      rect(x,y+ph-ridge,6,ridge,night ? '#055' : '#5aa');
+    }
+    rect(cx-91,y+ph-10,182,10,night ? '#05a' : snow ? '#fff' : season===3 ? '#fa5' : '#5f5');
+    for (const side of [-1,1]) {
+      const x = cx+side*77, tree = night ? '#000' : '#055';
+      rect(x-1,y+ph-28,3,19,tree);
+      for(let i=0; i<4; i++) rect(x-2-i*2,y+ph-31+i*4,5+i*4,4,tree);
+      if (snow) rect(x-3,y+ph-32,7,3,'#fff');
+      if (season===1 || season===2) rect(x-side*13,y+ph-12,4,4,season===1 ? '#f5a' : '#ff5');
+    }
+  }
+  pet(y+ph/2,big ? 5 : 4,ink);
+  ctx.restore();
+  text('TAMA LINK',cx-(look.UseSeconds ? 16 : 0),y+ph+18,mint,13);
+  if (look.UseSeconds) text(':'+two(date.getSeconds()),cx+46,y+ph+18,'white',13);
+}
+
+Pebble.addEventListener('ready', e => { if (e.target === 'pkjs') load(); });
+</script>
+</body>
+</html>

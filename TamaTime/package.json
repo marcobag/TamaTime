@@ -30,7 +30,9 @@
             "MotionData",
             "Draws",
             "Studio",
-            "PowerHistory"
+            "PowerHistory",
+            "ContextData",
+            "WeatherData"
         ],
         "projectType": "native",
         "resources": {
@@ -164,7 +166,26 @@
         },
         "capabilities": [
             "configurable"
+        ],
+        "configPage": "config.html",
+        "manifestVersion": 2,
+        "usesPermissions": [
+            {
+                "name": "Internet",
+                "parameters": {
+                    "domains": [
+                        "tama.example"
+                    ]
+                },
+                "reason": "Sincronizza il quadrante e, se attivo, lo storico batteria con Tama Link.",
+                "required": true
+            },
+            {
+                "name": "Location",
+                "reason": "Usa il meteo di Pebble per cielo, alba e tramonto in Living World.",
+                "required": false
+            }
         ]
     },
-    "version": "3.0.0"
+    "version": "4.0.0"
 }

@@ -48,6 +48,12 @@ function phone(saved = valid, rejectPower = false) {
     setTimeout(fn) { timers.push(fn); },
     Date: class extends Date { static now() { return now; } },
     Pebble: {
+      getActiveWatchInfo() { return {platform:'emery'}; },
+      subscribeToSource(c) {
+        assert.equal(c.item,'location');
+        c.onData({instances:[{properties:{ condition_code:{shortText:{text:'light_rain'}} }}]});
+        return {unsubscribe(){}};
+      },
       addEventListener(name, fn) { (handlers[name] ||= []).push(fn); },
       sendAppMessage(packet, ack, nack) {
         assert.equal(pending.length, 0, 'watch transactions must be serialized');
@@ -122,7 +128,7 @@ test('one read-only fetch at startup, no overlapping fetch or watch transfer, no
   const first = p.requests[0];
   assert.equal(first.method, 'GET');
   assert.equal(first.url, URL_BASE + '/state');
-  assert.deepEqual(first.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1'});
+  assert.deepEqual(first.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1'});
   assert.equal(first.timeout, 5000);
   p.request(100);
   first.respond({motion: image, memory: [123], personal: 'private-state'});
@@ -158,7 +164,7 @@ test('watch activity rides one minute fetch, supports named and numeric keys and
     p.request(60000, payload);
     const xhr = p.requests.at(-1);
     assert.equal(xhr.url, URL_BASE + '/state');
-    assert.deepEqual(xhr.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Power': header});
+    assert.deepEqual(xhr.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1', 'X-Tama-Power': header});
     xhr.ontimeout();
   }
   p.request();
@@ -183,7 +189,7 @@ test('light mode and privacy settings survive upgrade, restart and older config 
   restarted.ack();
   const data = {RequestState: 0x539f2fcd, Draws: 8};
   restarted.request(60000, data);
-  assert.deepEqual(restarted.requests[1].headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1'});
+  assert.deepEqual(restarted.requests[1].headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1'});
   restarted.save({PebbleID: '', Studio: true, PowerHistory: true});
   assert.equal(restarted.requests.length, 2);
   restarted.ack();
@@ -195,7 +201,7 @@ test('invalid samples do not block regular sync or leak into request headers', (
   const p = phone();
   p.ack();
   const words = [1, 0x50000000, 0x50008000, 0x50001065, 0x50a01000, 0x54001000,
-    0x58001000, 0x60001000, 0x150001000, 0x50001000 + 0.1, '1342181376', null];
+    0x58001000, 0x66001000, 0x150001000, 0x50001000 + 0.1, '1342181376', null];
   const counts = [-1, 0.5, 65536, '42', null, undefined];
   for (const payload of [...words.map(RequestState => ({RequestState, Draws: 1})),
     ...counts.map(Draws => ({RequestState: 0x50001000, Draws}))]) {
@@ -320,4 +326,32 @@ test('after phone suspension the next tick supersedes missing Bluetooth and HTTP
   assert.equal(p.sent.length, 2);
   p.ack();
   assert.deepEqual(p.sent.at(-1), {MotionData: image});
+});
+
+test('v4 instant preferences and opt-in weather merge into the existing minute response', () => {
+  const p = phone({...valid,Style:2, Weather:true, MotionMode:4, SecondLook:false});
+  assert.equal(p.sent[0].Studio,6);
+  assert.equal(p.sent[0].MotionMode,4);
+  p.ack();
+  p.request(60000,{RequestState:0x6d381054, Draws: 7});
+  assert.equal(p.requests[1].headers['X-Tama-Power'], '2,84,0,0,4,0,1,56,1,2,7');
+  const context = [1,2,4,5,21,0,0,255,255,50,0,255,255];
+  p.requests[1].respond({motion:image,context});
+  const data = p.sent.at(-1);
+  assert.deepEqual(data.ContextData,context);
+  assert.equal(data.WeatherData.length,6);
+  assert.deepEqual(data.WeatherData.slice(0,5),[4,255,255,255,255]);
+  p.ack();
+  let reply;
+  function msg(data) { p.emit('configmessage',{data,respond(out){reply=out;}});return reply; }
+  const settings=msg({type:'load'});
+  assert.equal(settings.hasId,true);
+  assert.ok(!JSON.stringify(settings).includes(ID));
+  assert.equal(settings.lcd.length,64);
+  assert.equal(msg({...settings,type:'look',Style:1,SecondLook:true,MotionMode:2}).ok,true);
+  assert.equal(p.sent.at(-1).Studio,1);
+  assert.equal(p.requests.length,2);
+  assert.equal(msg({type:'connect',APIServerUrl:'https://other.invalid/watchface',PebbleID:''}).ok,false);
+  assert.equal(msg({type:'connect',APIServerUrl:URL_BASE,PebbleID:''}).ok,true);
+  assert.equal(p.requests.length,2);
 });

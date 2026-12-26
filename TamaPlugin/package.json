@@ -1,0 +1,58 @@
+{
+  "name": "tama-link-plugin",
+  "author": "marcobag",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test ../test/plugin.test.cjs"
+  },
+  "pebble": {
+    "projectType": "plugin",
+    "displayName": "Tama Link",
+    "uuid": "7207a7d5-5c41-42a9-a45e-e2f721deb0a1",
+    "sdkVersion": "3",
+    "configPage": "config.html",
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": { "domains": ["tama.example"] },
+        "reason": "Per leggere lo stato del tuo Tamagotchi dal server Tama Link.",
+        "required": true
+      },
+      {
+        "name": "LocalNetwork",
+        "reason": "Solo se Tama Link si trova nella tua rete locale.",
+        "required": false
+      }
+    ],
+    "plugin": {
+      "description": "Il tuo Tamagotchi su Dashboard e sui quadranti compatibili. Mostra bisogni, cuori e orari senza intervenire nel gioco.",
+      "script": "plugin.js",
+      "sources": [
+        {
+          "category": "tama",
+          "items": ["pet"],
+          "supportsMultiple": false,
+          "suggestedRefreshIntervalSec": 60,
+          "properties": {
+            "name": ["shortText", "longText"],
+            "stato": ["shortText", "longText"],
+            "sazieta": ["shortText", "longText", "numericValue"],
+            "felicita": ["shortText", "longText", "numericValue"],
+            "scheda": ["shortText", "longText"],
+            "eta": ["shortText", "longText", "numericValue"],
+            "peso": ["shortText", "longText", "numericValue"],
+            "salute": ["shortText", "longText"],
+            "sonno": ["shortText", "longText", "boolean"],
+            "risveglio": ["shortText", "longText"],
+            "evoluzione": ["shortText", "longText", "numericValue"],
+            "sitter": ["shortText", "longText", "boolean"],
+            "fine_sitter": ["timestamp"],
+            "bisogno": ["shortText", "longText"],
+            "profilo": ["shortText", "longText"]
+          }
+        }
+      ]
+    }
+  }
+}

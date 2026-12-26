@@ -7,8 +7,8 @@
 #define VRAM_SIZE 77
 #define BYTES_PER_LINE 32
 #define BITS_PER_BYTE 8
-enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY };
-enum { ON_GESTURE, ALWAYS, STILL, ON_LIGHT };
+enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY, LOOK_KEY };
+enum { ON_GESTURE, ALWAYS, STILL, ON_LIGHT, AUTO };
 enum { GLANCE_MS = 4000, EXPIRE_MS = 125000 };
 
 static Window *s_main_window;
@@ -31,7 +31,12 @@ static uint16_t s_draws;
 static BatteryChargeState s_power;
 #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
 #define HAS_STUDIO
-static bool s_studio, s_has_image;
+static uint8_t s_studio;
+static bool s_has_image, s_look;
+static AppTimer *s_detail_timer;
+static uint8_t s_detail[13], s_weather[6];
+static time_t s_last_look, s_celebrate, s_sky_at;
+static bool s_was_alive;
 static Layer *s_dial;
 static void select_layout(void);
 #endif
@@ -40,13 +45,17 @@ static void select_layout(void);
 static bool s_listening_light;
 #endif
 
+static bool automatic_on_battery(void) {
+  return s_mode == AUTO && !s_power.is_charging && !s_power.is_plugged;
+}
+
 static bool glancing(void) {
-  return s_mode == ON_GESTURE || s_mode == ON_LIGHT;
+  return s_mode == ON_GESTURE || s_mode == ON_LIGHT || automatic_on_battery();
 }
 
 static uint8_t supported_mode(uint8_t mode) {
 #ifdef HAS_LIGHT
-  if (mode == ON_LIGHT) return mode;
+  if (mode == ON_LIGHT || mode == AUTO) return mode;
 #endif
   return mode <= STILL ? mode : ON_GESTURE;
 }
@@ -136,30 +145,54 @@ static void glance(void) {
   time_t now = time(NULL);
   if (now >= s_last_gesture && now - s_last_gesture < 8) return;
   s_last_gesture = now;
-  s_glance_ms = GLANCE_MS;
+  s_glance_ms = automatic_on_battery() && s_power.charge_percent > 20 ? 12000 : GLANCE_MS;
   advance(NULL);
 }
 
+#ifdef HAS_STUDIO
+static void close_details(void *data) {
+  s_detail_timer = NULL;
+  layer_mark_dirty(s_dial);
+}
+
+static bool can_peek(void) {
+  return s_look && s_configured && s_focused && !s_stale && s_detail[0] &&
+    !(s_detail[5] & 0xE0) && s_detail[1] <= 4 && s_detail[2] <= 4;
+}
+#endif
+
 static void gesture(AccelAxisType axis, int32_t direction) {
-  if (s_mode == ON_GESTURE) glance();
+#ifdef HAS_STUDIO
+  time_t now = time(NULL);
+  if (can_peek() && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
+      (now < s_last_gesture || now - s_last_gesture >= 2)) {
+    s_last_look = now;
+    s_detail_timer = app_timer_register(5000, close_details, NULL);
+    if (s_detail_timer) layer_mark_dirty(s_dial);
+  }
+#endif
+  if (s_mode == ON_GESTURE || automatic_on_battery()) glance();
 }
 
 #ifdef HAS_LIGHT
 static void light_changed(bool on) {
-  if (on && s_mode == ON_LIGHT) glance();
+  if (on && (s_mode == ON_LIGHT || (automatic_on_battery() && s_power.charge_percent > 20))) glance();
 }
 #endif
 
 static void update_listening(void) {
   bool ready = s_motion.count && !s_stale && s_focused && !s_low;
-  bool tap = ready && s_mode == ON_GESTURE;
+  bool tap = ready && (s_mode == ON_GESTURE || automatic_on_battery());
+#ifdef HAS_STUDIO
+  tap |= can_peek();
+#endif
   if (tap != s_listening) {
     if (tap) accel_tap_service_subscribe(gesture);
     else accel_tap_service_unsubscribe();
     s_listening = tap;
   }
 #ifdef HAS_LIGHT
-  bool light = ready && s_mode == ON_LIGHT;
+  bool light = ready && (s_mode == ON_LIGHT || (automatic_on_battery() && s_power.charge_percent > 20));
   if (light != s_listening_light) {
     if (light) backlight_service_subscribe(light_changed);
     else backlight_service_unsubscribe();
@@ -175,23 +208,35 @@ static void suspend_playback(void) {
 
 static void focus_changed(bool focused) {
   s_focused = focused;
+#ifdef HAS_STUDIO
+  if (!focused) cancel_timer(&s_detail_timer);
+#endif
   if (!focused) suspend_playback();
-  else if (s_mode == ALWAYS && s_motion.count && !s_stale) schedule_step();
+  else if ((s_mode == ALWAYS || (s_mode == AUTO && !automatic_on_battery())) && s_motion.count && !s_stale) schedule_step();
   update_listening();
 }
 
 static void battery_changed(BatteryChargeState battery) {
+  bool continuous = s_mode == AUTO && !automatic_on_battery();
   s_power = battery;
 #ifdef HAS_STUDIO
   if (s_studio) refresh_status();
 #endif
   s_low = !battery.is_charging && !battery.is_plugged && battery.charge_percent <= 10;
-  if (s_low && glancing()) suspend_playback();
+  if ((s_low && glancing()) || (automatic_on_battery() && (continuous ||
+      (battery.charge_percent <= 20 && s_glance_ms > GLANCE_MS)))) suspend_playback();
+  if (s_mode == AUTO && !automatic_on_battery() && !continuous && s_motion.count && !s_stale) {
+    s_glance_ms = 0;
+    schedule_step();
+  }
   update_listening();
 }
 
 static void expire(void *data) {
   s_expiry = NULL;
+#ifdef HAS_STUDIO
+  cancel_timer(&s_detail_timer);
+#endif
   s_stale = true;
   suspend_playback();
   update_listening();
@@ -221,10 +266,31 @@ static void mark_received(bool attention, uint8_t flags) {
   update_listening();
 }
 
-static void accept_motion(const uint8_t *bytes, uint16_t len) {
+static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator *iter) {
   bool moving = s_motion.count && !s_stale;
   uint8_t profile = s_motion.profile, stage = s_motion.stage;
   if (!motion_parse(&s_motion, bytes, len)) return;
+#ifdef HAS_STUDIO
+  Tuple *detail = dict_find(iter, MESSAGE_KEY_ContextData);
+  Tuple *weather = dict_find(iter, MESSAGE_KEY_WeatherData);
+  memset(s_detail, 0, sizeof(s_detail));
+  if (detail && detail->type == TUPLE_BYTE_ARRAY && detail->length == sizeof(s_detail) &&
+      detail->value->uint8 == 1) memcpy(s_detail, detail->value->data, sizeof(s_detail));
+  memset(s_weather, 0, sizeof(s_weather));
+  if (weather && weather->type == TUPLE_BYTE_ARRAY && weather->length == sizeof(s_weather)) {
+    memcpy(s_weather, weather->value->data, sizeof(s_weather));
+    s_sky_at = time(NULL);
+  }
+  if (!s_detail[0] || (s_detail[5] & 0xE8)) cancel_timer(&s_detail_timer);
+  bool alive = s_detail[0] && !(s_detail[5] & 0xE8) && !(s_motion.flags & (MOTION_STALE | MOTION_PAUSED));
+  if (s_was_alive && alive && profile == s_motion.profile && stage != s_motion.stage &&
+      ((stage == 1 && s_motion.stage == 2) ||
+       (stage == 2 && (s_motion.stage == 3 || s_motion.stage == 4)) ||
+       ((stage == 3 || stage == 4) && s_motion.stage >= 5 && s_motion.stage <= 10) ||
+       (stage == 7 && s_motion.stage == 11))) s_celebrate = time(NULL);
+  if (!alive || profile != s_motion.profile) s_celebrate = 0;
+  s_was_alive = alive;
+#endif
   bool same = moving && s_motion.count && profile == s_motion.profile && stage == s_motion.stage;
   int match = same && s_mode != STILL ? motion_match(&s_motion, pet_lcd()) : -1;
   if (!same) suspend_playback();
@@ -257,13 +323,19 @@ static void configure(DictionaryIterator *iter, bool configured) {
   }
 #ifdef HAS_STUDIO
   Tuple *studio = dict_find(iter, MESSAGE_KEY_Studio);
-  if (studio && studio->length && s_studio != (studio->value->uint8 != 0)) {
-    s_studio = !s_studio;
-    save_flag(STUDIO_KEY, s_studio);
-    select_layout();
+  if (studio && studio->length && (studio->value->uint8 & 3) <= 2) {
+    uint8_t style = studio->value->uint8 & 3;
+    s_look = !(studio->value->uint8 & 4);
+    save_flag(LOOK_KEY, s_look);
+    if (!s_look) cancel_timer(&s_detail_timer);
+    if (style != s_studio) {
+      s_studio = style;
+      persist_write_int(STUDIO_KEY, style);
+      select_layout();
+    }
   }
 #endif
-  if (mode && mode->length && mode->value->uint8 <= ON_LIGHT &&
+  if (mode && mode->length && mode->value->uint8 <= AUTO &&
       s_mode != supported_mode(mode->value->uint8)) {
     s_mode = supported_mode(mode->value->uint8);
     s_draws = 0;
@@ -273,6 +345,11 @@ static void configure(DictionaryIterator *iter, bool configured) {
   if (!configured) {
 #ifdef HAS_STUDIO
     s_has_image = false;
+    s_detail[0] = 0;
+    s_was_alive = false;
+    s_celebrate = 0;
+    s_sky_at = 0;
+    cancel_timer(&s_detail_timer);
 #endif
     suspend_playback();
     cancel_timer(&s_expiry);
@@ -681,7 +758,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   if (!s_configured) return;
   Tuple *packet = dict_find(iter, MESSAGE_KEY_MotionData);
   if (packet && packet->type == TUPLE_BYTE_ARRAY) {
-    accept_motion(packet->value->data, packet->length);
+    accept_motion(packet->value->data, packet->length, iter);
     return;
   }
   // Old Tama Link servers have no motion header. Preserve their original LCD.
@@ -691,6 +768,11 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
       attention && attention->length) {
     suspend_playback();
     s_motion.count = 0;
+#ifdef HAS_STUDIO
+    s_detail[0] = 0;
+    s_was_alive = false;
+    cancel_timer(&s_detail_timer);
+#endif
     set_screen_to_last_state(ram->value->data);
     s_motion.flags = 0;
     mark_received(attention->value->uint8 != 0, 0);
@@ -877,7 +959,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
 #include "studio.h"
 
 static void select_layout(void) {
-  layer_set_hidden(s_dial, !s_studio);
+  layer_set_hidden(s_dial, false);
   layer_set_hidden(bitmap_layer_get_layer(s_background_layer), s_studio);
   layer_set_hidden(s_screen_layer, s_studio);
   layer_set_hidden(s_small_screen_layer, s_studio);
@@ -886,10 +968,11 @@ static void select_layout(void) {
 }
 
 static void area_changed(void *context) {
-  if (s_studio) refresh_status();
+  if (s_studio || s_detail_timer) layer_mark_dirty(s_dial);
 }
 
 static void dial_update(Layer *layer, GContext *ctx) {
+  if (!s_studio && !s_detail_timer) return;
   GRect view = layer_get_unobstructed_bounds(layer);
   time_t now = time(NULL);
   studio_draw(ctx, view, localtime(&now), pet_lcd(), s_power, s_mode,
@@ -997,7 +1080,7 @@ static void requestStateFromServer(void) {
   if (!s_configured) return;
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
-  // Version tag 0x5, positive even when transported through signed JS integers.
+  // Version tag 0x6, positive even when transported through signed JS integers.
   // Read the OS snapshot only. No extra sample timer or radio round trip.
 #if defined(PBL_PLATFORM_EMERY)
   const unsigned model = 1;
@@ -1015,8 +1098,8 @@ static void requestStateFromServer(void) {
   const unsigned model = 7;
 #endif
   BatteryChargeState p = battery_state_service_peek();
-  uint32_t word = 0x50000000u | p.charge_percent | (p.is_charging << 7) |
-    (p.is_plugged << 8) | (s_mode << 9) | ((time_units == SECOND_UNIT) << 11) |
+  uint32_t word = 0x60000000u | p.charge_percent | (p.is_charging << 7) |
+    (p.is_plugged << 8) | ((s_mode & 3) << 9) | ((s_mode == AUTO) << 27) | ((time_units == SECOND_UNIT) << 11) |
     (model << 12) | (s_motion.count << 16) | (!s_time_on_big_screen << 24);
 #ifdef HAS_STUDIO
   word |= s_studio << 25;
@@ -1036,7 +1119,9 @@ static void init(void) {
   s_time_on_big_screen = !s_configured || !s_swap;
   s_mode = supported_mode(persist_read_int(MOTION_MODE_KEY));
 #ifdef HAS_STUDIO
-  s_studio = !persist_exists(STUDIO_KEY) || persist_read_bool(STUDIO_KEY);
+  s_studio = persist_exists(STUDIO_KEY) ? persist_read_int(STUDIO_KEY) : 1;
+  if (s_studio > 2) s_studio = 1;
+  s_look = !persist_exists(LOOK_KEY) || persist_read_bool(LOOK_KEY);
 #endif
   time_units = persist_read_bool(USE_SECONDS_KEY) ? SECOND_UNIT : MINUTE_UNIT;
   s_main_window = window_create();
@@ -1059,6 +1144,9 @@ static void deinit(void) {
   suspend_playback();
   cancel_timer(&s_expiry);
   s_focused = false;
+#ifdef HAS_STUDIO
+  cancel_timer(&s_detail_timer);
+#endif
   update_listening();
   app_focus_service_unsubscribe();
   battery_state_service_unsubscribe();

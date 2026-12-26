@@ -8,14 +8,16 @@ module.exports = function (settings) {
       items: [
         { type: 'heading', defaultValue: 'Quadrante' },
         {
-          type: 'toggle', messageKey: 'Studio', label: 'Stile Studio',
-          defaultValue: settings.Studio,
-          description: 'Nuovo quadrante per Pebble Time 2 e Round 2. Disattivalo per tornare allo stile classico.'
+          type: 'radiogroup', messageKey: 'Style', label: 'Quadrante',
+          options: [{label:'Original',value:'0'}, {label:'Studio',value:'1'}, {label:'Living World',value:'2'}],
+          defaultValue: String(settings.Style),
+          description: 'Stile Studio e Living World sono disponibili per Time 2 e Round 2.'
         },
         {
           type: 'radiogroup', messageKey: 'MotionMode', label: 'Movimento',
           defaultValue: String(settings.MotionMode),
           options: [
+            { label: 'Automatica', value: '4' },
             { label: 'Al gesto del polso', value: '0' },
             { label: 'Alla luce', value: '3' },
             { label: 'Sempre in movimento', value: '1' },
@@ -23,6 +25,8 @@ module.exports = function (settings) {
           ],
           description: 'Alla luce anima il quadrante per 4 secondi quando si accende la retroilluminazione su Time 2, Round 2 e 2 Duo. Sui modelli precedenti usa il gesto. Sempre in movimento consuma di più. Il sync resta al minuto.'
         },
+        {type:'toggle',messageKey:'SecondLook',label:'Secondo sguardo',defaultValue:settings.SecondLook},
+        {type:'toggle',messageKey:'Weather',label:'Meteo Pebble in Living World',defaultValue:settings.Weather},
         {
           type: 'toggle', messageKey: 'SwapScreens', label: 'Tamagotchi in grande',
           defaultValue: settings.SwapScreens

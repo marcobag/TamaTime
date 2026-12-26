@@ -13,6 +13,61 @@ var pendingImage = null;
 var pendingOptions = false;
 var clearPrevious = false;
 var revision = 0;
+var lastLCD = null;
+var skySource = null, sky = null, skyVersion = 0;
+
+function platform() {
+  try { return Pebble.getActiveWatchInfo().platform; } catch (e) { return ''; }
+}
+
+// Weather stays on the phone and watch. Reuse the first Pebble weather
+// location. No GPS polling, web keys, independent timers or radio updates.
+function subscribeSky() {
+  var enabled = options.Style === 2 && options.Weather && options.APIServerUrl &&
+    ['emery', 'gabbro'].indexOf(platform()) >= 0 && typeof Pebble.subscribeToSource === 'function';
+  if (!enabled) {
+    ++skyVersion;
+    if (skySource) { try { skySource.unsubscribe(); } catch (e) {} }
+    skySource = sky = null;
+    return;
+  }
+  if (skySource) return;
+  var version = ++skyVersion;
+  try {
+    skySource = Pebble.subscribeToSource({
+      category: 'weather', item: 'location', limit: 1,
+      properties: ['condition_code','sunrise','sunset'],
+      onData: function (event) {
+        if (version !== skyVersion) return;
+        sky = null;
+        var source = event && event.instances && event.instances[0];
+        if (!source || !source.properties) return;
+        var p = source.properties, c = p.condition_code;
+        var codes = ['unknown','sun','partly_cloudy','cloudy','light_rain','heavy_rain',
+                     'light_snow','heavy_snow','rain_and_snow'];
+        function minute(prop) {
+          var sec = prop && prop.timestamp && prop.timestamp.value;
+          if (!Number.isFinite(sec) || Math.abs(Date.now()/1000 - sec) > 86400) return 65535;
+          var d = new Date(sec * 1000);
+          return 60*d.getHours() + d.getMinutes();
+        }
+        var rise = minute(p.sunrise), set = minute(p.sunset);
+        var code = codes.indexOf(c && c.shortText && c.shortText.text);
+        var expires = Date.now() + 2 * 3600000;
+        if (event.validUntilMs > 0) expires = Math.min(expires, event.validUntilMs);
+        sky = { until: expires, bytes: [Math.max(0, code), rise & 255, rise >> 8, set & 255, set >> 8] };
+      },
+      onError: function () { if (version === skyVersion) sky = null; }
+    });
+  } catch (e) { skySource = sky = null; }
+}
+
+function weatherBytes() {
+  // Eight approximate phases from the January 2000 reference new moon.
+  var cycles = (Date.now() - 947182440000) / 2551442844;
+  var phase = Math.round((cycles - Math.floor(cycles)) * 8) % 8;
+  return (sky && sky.until > Date.now() ? sky.bytes : [0,255,255,255,255]).concat(phase);
+}
 
 // Standalone Clay callback. Re-enter the private ID when the destination changes.
 // The previous ID is never embedded in the configuration page.
@@ -45,9 +100,10 @@ function clean(input) {
   }
   var mode = Number(input.MotionMode);
   return {
-    APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 || mode === 3 ? mode : 0,
+    APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 || mode === 3 || mode === 4 ? mode : 0,
     UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
-    Studio: input.Studio === undefined || input.Studio === true,
+    Style: input.Style === 2 ? 2 : input.Style === 0 || (input.Style === undefined && input.Studio === false) ? 0 : 1,
+    SecondLook: input.SecondLook !== false, Weather: input.Weather === true,
     PowerHistory: input.PowerHistory === undefined || input.PowerHistory === true
   };
 }
@@ -79,7 +135,7 @@ function flush() {
     payload = {
       JSReady: 1, Configured: options.APIServerUrl ? 1 : 0,
       MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens,
-      Studio: +options.Studio
+      Studio: options.Style | (options.SecondLook ? 0 : 4)
     };
   } else {
     payload = pendingImage;
@@ -130,7 +186,11 @@ function bytes(values, min, max) {
 function screenMessage(data) {
   if (!data) return null;
   if (bytes(data.motion, 70, 448) && data.motion[0] === 1) {
-    return { MotionData: data.motion };
+    var value = { MotionData: data.motion };
+    lastLCD = data.motion.slice(4, 68);
+    if (bytes(data.context, 13, 13) && data.context[0] === 1) value.ContextData = data.context;
+    if (options.Style === 2) value.WeatherData = weatherBytes();
+    return value;
   }
   // Older Tama Link versions return the full state. Only forward display
   // memory and the attention flag as expected by the legacy C decoder.
@@ -147,14 +207,18 @@ function powerHeader(data) {
   if (!data || !options.PowerHistory) return null;
   var word = 'RequestState' in data ? data.RequestState : data[messageKeys.RequestState];
   var draws = 'Draws' in data ? data.Draws : data[messageKeys.Draws];
-  if (typeof word !== 'number' || word !== (word >>> 0) || (word & 0xfc000000) !== 0x50000000 ||
+  var v2 = (word >>> 28) === 6;
+  if (typeof word !== 'number' || word !== (word >>> 0) || (!v2 && (word & 0xfc000000) !== 0x50000000) ||
       typeof draws !== 'number' || draws !== (draws & 65535)) return null;
   var percent = word & 127;
   var model = (word >>> 12) & 15;
   var steps = (word >>> 16) & 255;
   if (percent > 100 || model < 1 || model > 7 || steps > 159) return null;
-  return [1, percent, (word >>> 7) & 1, (word >>> 8) & 1, (word >>> 9) & 3,
-    (word >>> 11) & 1, model, steps, (word >>> 24) & 1, (word >>> 25) & 1, draws].join(',');
+  var style = (word >>> 25) & 3, mode = (word >>> 9) & 3;
+  if (style > 2 || (v2 && (word & 0x8000000) && mode)) return null;
+  if (v2 && (word & 0x8000000)) mode = 4;
+  return [v2 ? 2 : 1, percent, (word >>> 7) & 1, (word >>> 8) & 1, mode,
+    (word >>> 11) & 1, model, steps, (word >>> 24) & 1, style, draws].join(',');
 }
 
 function requestState(data) {
@@ -184,6 +248,7 @@ function requestState(data) {
     xhr.timeout = 5000;
     xhr.setRequestHeader('x-pebble-id', options.PebbleID);
     xhr.setRequestHeader('X-Tama-Motion', '1');
+    try { xhr.setRequestHeader('X-Tama-Context', '1'); } catch (e) {}
     var power = powerHeader(data);
     if (power) {
       try { xhr.setRequestHeader('X-Tama-Power', power); } catch (e) { /* Optional header. */ }
@@ -203,6 +268,7 @@ function cancelRequest() {
 }
 
 Pebble.addEventListener('ready', function () {
+  subscribeSky();
   pendingOptions = true;
   flush();
   requestState();
@@ -236,7 +302,9 @@ Pebble.addEventListener('webviewclosed', function (event) {
     next = clean({
       APIServerUrl: url, PebbleID: id, MotionMode: fields.MotionMode.value,
       UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value,
-      Studio: fields.Studio ? fields.Studio.value === true : options.Studio,
+      Style: fields.Style ? +fields.Style.value : fields.Studio ? +fields.Studio.value : options.Style,
+      SecondLook: fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
+      Weather: fields.Weather ? fields.Weather.value === true : options.Weather,
       PowerHistory: fields.PowerHistory ? fields.PowerHistory.value === true : options.PowerHistory
     });
     if (url && !next.APIServerUrl) return;
@@ -245,16 +313,51 @@ Pebble.addEventListener('webviewclosed', function (event) {
     return;
   }
 
+  applySettings(next);
+});
+
+function applySettings(next) {
   var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
   if (changed) {
     clearPrevious = !!(options.APIServerUrl && next.APIServerUrl);
-    pendingImage = null;
+    pendingImage = lastLCD = null;
     cancelRequest();
     lastRequest = 0;
   }
   revision++;
   options = next;
+  subscribeSky();
   pendingOptions = true;
   flush();
   if (changed) requestState();
+}
+
+// SDK 4.44 bundled page. Return only non-secret fields. Display changes
+// are pushed to the current face without starting an HTTP request.
+Pebble.addEventListener('configmessage', function (e) {
+  var m = e.data || {}, next, id, url;
+  if (m.type === 'load') {
+    e.respond({APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID,
+      Style: options.Style, MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
+      SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory, SecondLook: options.SecondLook,
+      Weather: options.Weather, platform: platform(), lcd: lastLCD});
+    return;
+  }
+  try {
+    if (m.type === 'connect') {
+      url = m.APIServerUrl.trim().replace(/\/+$/, '');
+      id = m.PebbleID.trim();
+      if (!id && url === options.APIServerUrl) id = options.PebbleID;
+      next = clean(Object.assign({}, options, {APIServerUrl: url, PebbleID: id}));
+      if (url && !next.APIServerUrl) throw Error();
+    } else if (m.type === 'look') {
+      next = clean(Object.assign({}, options, {
+        Style: +m.Style, MotionMode: +m.MotionMode, UseSeconds: m.UseSeconds,
+        SwapScreens: m.SwapScreens, PowerHistory: m.PowerHistory, SecondLook: m.SecondLook, Weather: m.Weather
+      }));
+    } else throw Error();
+    localStorage.setItem(SETTINGS, JSON.stringify(next));
+    applySettings(next);
+  } catch (err) { e.respond({ ok: false }); return; }
+  e.respond({ok: true, hasId: !!options.PebbleID});
 });

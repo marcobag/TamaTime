@@ -1,9 +1,25 @@
 # TamaTime Link
 
 A personal fork of [TamaTime by Stefan Bauwens](https://github.com/StefanBauwens/TamaTime)
-for Tama Link 2.7.0 and Pebble. It uses its own UUID, leaving the original face
+for Tama Link 3.1.0 and Pebble. It uses its own UUID, leaving the original face
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
+
+## Release 4.0
+
+There are three independent installs. The watchface still works on its own.
+
+| Project | Role |
+| --- | --- |
+| [TamaTime Link](TamaTime) | Watchface, optional local replay and charge history |
+| [Tama Care](TamaCare) | Native quick-launch watchapp for explicit, confirmed care |
+| [Tama Link](TamaPlugin) | Read-only phone plugin for Dashboard and compatible watchfaces |
+
+Use the same /watchface URL and private ID in each settings page. The phone
+keeps settings separate per app. Tama Care and the plugin require Tama Link
+3.1 with PEBBLE_ID set and the user’s pet loaded. Use the Pebble mobile app
+2.0 or later for plugins and live settings. On the watch, assign Tama Care to
+a Quick Launch button. No game, ROM or user data is bundled.
 
 ## Setup
 
@@ -25,10 +41,22 @@ empty to disconnect. Never use /pebble for a watchface.
   visible, without needing a gesture. This uses more power. It is independent
   of the clock's seconds setting and does not increase network frequency.
 - **Statico** displays the still only.
-- **Stile Studio** defaults to a dedicated high-contrast face on Time 2 and
-  Round 2. It shows local date and time, battery level, the LCD and status,
-  with a compact layout when Timeline Peek leaves less room. Turn it off
-  to restore the classic artwork. Other platforms keep their original face.
+- **Automatica** uses tap or light for up to 12 seconds on a healthy
+  battery, tap for four seconds at 20% or less, and still at 10% or less.
+  External power enables continuous playback. These three automatic tiers
+  use existing events and pose timers. The mode falls back to gesture on
+  watches without the backlight service.
+- **Original** restores the classic artwork. **Studio** is the default on
+  Time 2 and Round 2. **Living World** adds a native pixel landscape,
+  local day/night, approximate lunar phase, seasons and evolution highlights.
+  Optional Pebble weather supplies the first location's sky and solar times
+  with Location permission. Without it the face uses 06:00 and 18:00.
+  No location is sent to Tama Link. Other platforms keep the classic artwork.
+- **Secondo sguardo** shows confirmed food, joy, age and weight on a wrist
+  tap for five seconds on Time 2 and Round 2. Status prioritizes needs over
+  sleep, evolution estimates, active sitter and the eight heart indicators.
+  Original keeps the classic indicators. The phone settings page previews
+  the most recent 32 × 16 LCD when available. Design changes apply live.
 - **Tamagotchi in grande** enlarges the LCD or swaps the two classic displays.
   **Mostra i secondi** is off by default.
 
@@ -44,7 +72,7 @@ Legacy Tama Link servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Version 3.0 keeps the Link 2.0 UUID and settings key. **Storico batteria**
+Version 4.0 keeps the Link 2.0 and 3.0 UUID and settings key. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -53,16 +81,16 @@ decimal CSV fields in one optional header, without adding a timer or fetch.
 
 | Position | Meaning |
 | --- | --- |
-| 1 | Protocol version 1 |
+| 1 | Protocol 2 (also accepts legacy 1) |
 | 2–4 | Reported percentage, charging, cable connected |
-| 5–6 | Playback (0 gesture, 1 continuous, 2 still, 3 backlight), seconds enabled |
+| 5–6 | Playback (0 gesture, 1 continuous, 2 still, 3 backlight, 4 automatic), seconds enabled |
 | 7 | 1 Emery, 2 Gabbro, 3 Flint, 4 Basalt, 5 Diorite, 6 Chalk, 7 Aplite |
 | 8 | Last validated playable steps, excluding the closing step |
-| 9–10 | Large LCD, Studio layout |
+| 9–10 | Large LCD, style (0 Original, 1 Studio, 2 Living World) |
 | 11 | Number of local playback advances since last queued watch request, saturated at 65535 |
 
-Tama Link 2.7.0 keeps up to seven days on your own server if PEBBLE_ID is
-configured. See **Personalizza → Batteria Pebble**. Steps describe the
+Tama Link 3.1.0 keeps up to seven days on your own server if PEBBLE_ID is
+configured. See **Pebble → Batteria Pebble**. Steps describe the
 previously accepted packet and advances count local playback operations.
 Neither measures screen views. The percentage is for the whole watch and
 may stay flat across many samples. For comparisons use the same watch,
@@ -73,21 +101,11 @@ for at least 24 hours, including Statico as a baseline.
 
 Use the [Pebble SDK](https://developer.repebble.com/sdk/) and Node.js.
 Tested with SDK 4.44. The repository deliberately includes no personal
-hostname. For a personal build, add this entry inside the pebble object
-in a private copy of TamaTime/package.json, replacing example.org with
-your own hostname. Only include the hostname. Keep that copy local.
-
-```json
-{
-  "manifestVersion": 2,
-  "usesPermissions": [{
-    "name": "Internet",
-    "parameters": { "domains": ["example.org"] },
-    "reason": "Receive my pet from Tama Link and optionally send watch battery status.",
-    "required": true
-  }]
-}
-```
+hostname. For a personal build, in a private copy replace the tama.example
+Internet domain in each project manifest with your hostname. Keep the optional
+Location permission in TamaTime if you want Pebble weather. Add an Internet
+permission with your domain to TamaCare alongside optional LaunchApps.
+Keep personal domains and private IDs out of the public tree.
 
 With a configurable server, the phone may prompt for a new domain on first
 use. Approve only your own service. For local network servers see the
@@ -110,6 +128,17 @@ cc -std=gnu99 -Wall -Wextra -Werror -Itest/stub test/playback_test.c TamaTime/sr
 The bundle is TamaTime/build/TamaTime.pbw. The classic artwork, layout,
 clock font and legacy LCD mapping are from upstream. This fork has no
 affiliation with Bandai or Pebble.
+
+## Optional context
+
+GET /watchface/state with X-Tama-Motion and X-Tama-Context set to 1 returns
+the legacy motion packet plus 13 context bytes. The watch discards missing
+or stale details. Version, food, happiness, age, weight and status flags occupy
+bytes 0–5. Flags from low to high are sleep, illness, sitter, pause, grams,
+death, egg and stale. Byte 6 is the need code. Bytes 7–8 are the wake hour
+and minute on the pet clock. Bytes 9–12 are two little-endian estimates in
+minutes for evolution and the end of the current sitter shift. Unknown numeric
+values use 255 or 65535. Weather data is added locally on the phone.
 
 ## Motion protocol v1
 

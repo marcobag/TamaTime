@@ -63,7 +63,7 @@ static void continuous(void) {
   tick_handler(NULL, SECOND_UNIT);
   assert(sends == 1);
   // Model 7, six usable poses, always on, 80%, 121 actual advances.
-  assert(sent_word == 0x50067250u && sent_draws == 121 && !s_draws);
+  assert(sent_word == 0x60067250u && sent_draws == 121 && !s_draws);
   receive(0, true);
   assert(pet_lcd()[0][1]);
   elapse(500);
@@ -196,17 +196,52 @@ static void telemetry(void) {
   fail_send = false;
   requestStateFromServer();
   // Large pet, six steps, model 7, seconds, light, plugged and charging, 77%.
-  assert(sent_word == 0x51067fcdu && sent_draws == 2 && !s_draws);
+  assert(sent_word == 0x61067fcdu && sent_draws == 2 && !s_draws);
   s_draws = UINT16_MAX;
   elapse(500);
   assert(s_draws == UINT16_MAX);
   power(100, false, true);
   requestStateFromServer();
-  assert(sent_word == 0x51067f64u && sent_draws == UINT16_MAX && !s_draws);
+  assert(sent_word == 0x61067f64u && sent_draws == UINT16_MAX && !s_draws);
   assert(sends == before + 3);
   settings_message(true, STILL);
   assert(!on_light && !s_step_timer);
   power(80, false, false);
+}
+
+static void automatic(void) {
+  power(83, false, false);
+  settings_message(true, AUTO);
+  receive(0, true);
+  elapse(9000);
+  assert(on_light && on_tap && !s_step_timer && !s_draws);
+  int before = sends;
+  on_light(true);
+  elapse(12000);
+  assert(s_draws == 24 && !s_step_timer);
+  power(20, false, false);
+  assert(!on_light && on_tap);
+  on_tap(0,1);
+  elapse(5000);
+  assert(!s_step_timer && s_draws == 32);
+  power(10, false, false);
+  assert(!on_light && !on_tap);
+  elapse(10000);
+  assert(s_draws == 32 && !s_step_timer);
+  power(10, true, true);
+  elapse(15000);
+  assert(s_draws == 62 && s_step_timer && !on_light && !on_tap);
+  power(80, false, false);
+  assert(!s_step_timer && on_light && on_tap && sends == before);
+  requestStateFromServer();
+  assert((sent_word & 0xf8000600u) == 0x68000000u && sent_draws == 62);
+  on_tap(0,1);
+  focus_changed(false);
+  assert(!on_light && !on_tap && !s_step_timer);
+  focus_changed(true);
+  assert(on_light && on_tap && !s_step_timer);
+  receive(0, false);
+  assert(!s_step_timer && !on_light && !on_tap);
 }
 
 static void alerts(void) {
@@ -249,13 +284,14 @@ int main(void) {
   elapse(60000);
   tick_handler(NULL, MINUTE_UNIT);
   assert(sends == 1 && s_stale);
-  assert(sent_word == 0x50007050u && !sent_draws);
+  assert(sent_word == 0x60007050u && !sent_draws);
   sends = 0;
   continuous();
   legacy();
   taps();
   light();
   telemetry();
+  automatic();
   alerts();
   deinit();
   assert(!on_tap && !on_light);

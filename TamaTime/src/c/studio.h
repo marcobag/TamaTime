@@ -35,13 +35,15 @@ static void label(GContext *ctx, const char *text, GColor ink, GRect box, GTextA
                      GTextOverflowModeTrailingEllipsis, align, NULL);
 }
 
+#include "world.h"
+
 static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd[16][32],
                         BatteryChargeState p, int mode, bool large, bool seconds,
                         bool configured, bool stale, bool attention, bool paused, bool has_image) {
   static const char *const days[] = {"DOM","LUN","MAR","MER","GIO","VEN","SAB"};
   static const char *const months[] = {"GEN","FEB","MAR","APR","MAG","GIU",
                                        "LUG","AGO","SET","OTT","NOV","DIC"};
-  static const char *const modes[] = {"POLSO","SEMPRE","STATICO","LUCE"};
+  (void)mode;
   const int cx = view.origin.x + view.size.w/2;
   const int top = view.origin.y;
   const int height = view.size.h;
@@ -115,8 +117,19 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   const int half = 91;
   graphics_context_set_fill_color(ctx, stale ? GColorLightGray : panel);
   graphics_fill_rect(ctx, GRect(cx-half,py,2*half,ph), 12, GCornersAll);
+  bool world = s_studio == 2 && !stale && configured && has_image && !s_detail_timer;
+  if (world) sky_panel(ctx,tm,cx,py,ph,s_detail[0] && (s_detail[5]&1));
   int lx = cx-16*scale, ly = py+(ph-16*scale)/2;
-  if (configured && has_image) {
+  if (s_detail_timer && can_peek()) {
+    details_panel(ctx,cx,py,ph,lcd);
+  } else if (configured && has_image) {
+    if (world) {
+      // A one-pixel rim separates the native black LCD from the landscape.
+      graphics_context_set_fill_color(ctx, GColorWhite);
+      for (int row=0; row<16; row++)
+        for (int i=0; i<32; i++) if (lcd[row][i])
+          graphics_fill_rect(ctx,GRect(lx+scale*i-1,ly+scale*row-1,scale+1,scale+1),0,GCornerNone);
+    }
     graphics_context_set_fill_color(ctx, ink);
     for (int row=0; row<16; row++) {
       for (int i=0; i<32; i++) {
@@ -131,37 +144,9 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
           GRect(cx-90,py+ph/2-14,180,25), GTextAlignmentCenter);
   }
 
-  const bool tight = seconds && !clock24;
-  const char *status = !configured ? (tight ? "TAMA" : "TAMA LINK") : stale ? "OFFLINE" : paused ? "PAUSA" :
-    attention ? (tight ? "TI CERCA" : "ATTENZIONE") :
-    (low && glancing()) ? (tight ? "ECO" : "RISPARMIO") : modes[mode];
-  const GColor signal = stale || attention || low ? amber : mint;
-  // The small status strip stays inside both the round chin and Timeline Peek.
-  // Measure only when status changes. Center the icon and text together.
-  static const char *last_status;
-  static int status_width;
-  if (last_status != status) {
-    status_width = graphics_text_layout_get_content_size(status,
-      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(0,0,120,24),
-      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft).w;
-    last_status = status;
+  if (celebrate() && !stale && !s_detail_timer) {
+    for (int i=0;i<6;i++) glint(ctx, cx-75+i*30, py+6+(i%2)*(ph-16), GColorFromHEX(0xFF5500));
   }
-  int start = seconds || !clock24 ? cx - 69 : cx - (20+status_width)/2;
-  graphics_context_set_fill_color(ctx, signal);
-  if (stale || (attention && !paused)) {
-    graphics_fill_rect(ctx, GRect(start+5,footer+6,4,9), 0, GCornerNone);
-    graphics_fill_rect(ctx, GRect(start+5,footer+17,4,3), 0, GCornerNone);
-  } else {
-    for (int i=0; i<3; ++i)
-      graphics_fill_rect(ctx,GRect(start+5*i,footer+15-4*i,3,5+4*i),0,GCornerNone);
-  }
-  label(ctx, status, signal, GRect(start+20,footer,tight ? 69 : 99,24), GTextAlignmentLeft);
-  if (seconds || !clock24) {
-    const char *period = clock24 ? "" : tm->tm_hour < 12 ? "AM" : "PM";
-    if (seconds && clock24) snprintf(text, sizeof(text), ":%02d", tm->tm_sec);
-    else if (seconds) snprintf(text, sizeof(text), "%02d %s", tm->tm_sec, period);
-    else snprintf(text, sizeof(text), "%s", period);
-    label(ctx, text, GColorWhite, GRect(cx+23,footer,46,24), GTextAlignmentRight);
-  }
+  status_strip(ctx,cx,footer,configured,stale,paused,attention,seconds,clock24,tm);
 }
 #endif
