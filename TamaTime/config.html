@@ -50,7 +50,7 @@
   select,button,input { font:inherit; color:inherit }
   select { border:0; background:var(--card); min-height:44px; margin:-6px 0; color:var(--accent);
     font-size:1rem; text-align:right; min-width:0; max-width:60% }
-  #movement { margin-top:-4px; padding-bottom:14px }
+  #movement,#sceneHelp { margin-top:-4px; padding-bottom:14px }
   #feedback { min-height:1.15rem; text-align:center; font-size:.8rem; font-weight:550; color:var(--accent); margin:0 }
   #reset { background:transparent; color:var(--accent); margin-top:10px; font-size:.94rem }
   #resetHint { margin:0 1rem; text-align:center }
@@ -170,6 +170,22 @@
       <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Senza dati, il paesaggio segue l’ora.</small></span>
       <input type="checkbox" role="switch" id="Weather">
     </label>
+    <label class="row" id="sceneRow" hidden>Scena
+      <select id="Scene" aria-describedby="sceneHelp">
+        <option value="0">Automatica</option>
+        <option value="1">Sereno</option>
+        <option value="2">Poco nuvoloso</option>
+        <option value="3">Coperto</option>
+        <option value="4">Pioggia debole</option>
+        <option value="5">Pioggia forte</option>
+        <option value="6">Neve debole</option>
+        <option value="7">Neve forte</option>
+        <option value="8">Pioggia e neve</option>
+        <option value="9">Temporale</option>
+        <option value="10">Nebbia</option>
+      </select>
+    </label>
+    <p id="sceneHelp" hidden></p>
     <label class="row"><span>Tamagotchi in grande</span><input type="checkbox" role="switch" id="SwapScreens"></label>
     <label class="row" id="vitals" data-modern hidden>
       <span>Uno sguardo ai bisogni<small>Con un colpetto al polso vedi sazietà, felicità, età e peso per 5 secondi.</small></span>
@@ -261,10 +277,11 @@ const modes = [
 const models = {emery:'Time 2',gabbro:'Round 2',flint:'Pebble 2 Duo',chalk:'Time Round',basalt:'Time',aplite:'Pebble',diorite:'Pebble 2'};
 let savedURL = '', savedID = false, platform = '', lcd = null, modern = true;
 let pending = null, writing = false, samplePower = null, samplePet = null;
-let beforeReset = null;
+let beforeReset = null, sampleSky = {};
 
 function values() {
   const look = {type:'look', Style:+document.querySelector('[name=style]:checked').value, MotionMode:+$('MotionMode').value};
+  if (modern) look.Scene=+$('Scene').value;
   flags.forEach(id => { look[id] = $(id).checked; });
   const fields = modern ? dialFields : ['BatteryView','DateView','ClockFormat','DateLanguage'];
   const switches = modern ? dialSwitches : ['LeadingZero','LowPower'];
@@ -357,7 +374,10 @@ $('form').onsubmit = async event => {
   try {
     const result = await saveToPhone({type:'connect', APIServerUrl:url, PebbleID:url ? $('key').value.trim() : ''});
     if (!result.ok) throw new Error();
-    if (url !== savedURL || $('key').value) lcd = samplePower = samplePet = null;
+    if (url !== savedURL || $('key').value) {
+      lcd = samplePower = samplePet = null;
+      sampleSky={};
+    }
     connection(url, result.hasId);
     $('Dashboard').checked = result.Dashboard === true;
     beforeReset = null;
@@ -383,6 +403,9 @@ async function load() {
     const style = modern && [1,2].includes(settings.Style) ? settings.Style : 0;
     document.querySelector('[name=style][value="' + style + '"]').checked = true;
     $('MotionMode').value = String(!light && settings.MotionMode >= 3 ? 0 : settings.MotionMode);
+    sampleSky={DetectedWeather:settings.DetectedWeather,Sunrise:settings.Sunrise,
+      Sunset:settings.Sunset,MoonPhase:settings.MoonPhase};
+    $('Scene').value=String(Number.isInteger(settings.Scene) && settings.Scene>=0 && settings.Scene<=10 ? settings.Scene:0);
     flags.forEach(id => { $(id).checked = !!settings[id]; });
     dialFields.forEach(id => {
       $(id).value = String(settings[id]);
@@ -436,7 +459,16 @@ function preview(look) {
   base.width = w * 2;
   base.height = h * 2;
   base.classList.toggle('round', round);
-  $('climate').hidden = !modern || look.Style !== 2;
+  const world = modern && look.Style===2;
+  $('climate').hidden=$('sceneRow').hidden=$('sceneHelp').hidden=!world;
+  if (world) {
+    const current=$('Scene').options[sampleSky.DetectedWeather];
+    $('sceneHelp').textContent=look.Scene ?
+      'La scena scelta sostituisce il meteo fino a quando selezioni Automatica. Ora e stagione continuano a cambiare.' :
+      !look.Weather ? 'Il cielo segue ora e stagione. Puoi scegliere un meteo anche senza attivare la posizione.' :
+      (sampleSky.DetectedWeather && current ? 'All’apertura della pagina il meteo indicava '+current.text.toLowerCase()+'. ' : '')+
+      'Temporali e nebbia compaiono solo se il servizio meteo li segnala.';
+  }
   $('movement').textContent = modes[look.MotionMode];
   $('caption').textContent = 'Anteprima · ' + (models[platform] || 'Pebble') + (lcd ? ' · Ultima immagine' : '');
   const ctx = base.getContext('2d');
@@ -476,7 +508,7 @@ function preview(look) {
     [2,6].forEach(k => rect(center-sx+1,y+k*sy,2*sx-1,2*sy-1,dot));
   }
   function pet(y,s,ink,outline) {
-    if (!lcd) return text(savedID ? 'IN ATTESA' : 'APRI PEBBLE',cx,y,'black',14);
+    if (!lcd) return text(savedID ? 'IN ATTESA' : 'APRI PEBBLE',cx,y,ink,14);
     for(let pad=outline?1:0; pad>=0; pad--) {
       for (let i=0;i<512;i++) if (lcd[i>>3] & (128 >> (i&7))) {
         rect(cx+((i%32)-16)*s-pad,y+((i>>5)-8)*s-pad,s+2*pad,s+2*pad,pad?outline:ink);
@@ -571,46 +603,89 @@ function preview(look) {
   rect(left,y,width,ph,'#c7efcb');
   let ink = '#000', outline = null;
   if (look.Style === 2) {
-    const hr = date.getHours();
-    const night = hr >= 18 || hr < 6;
-    const dusk = hr >= 17 || hr < 7;
-    const season = Math.floor(((date.getMonth()+1)%12)/3), snow = date.getMonth() === 11;
-    const sky = night ? '#000055' : dusk ? '#ffaaaa' : '#55aaff';
+    // A single, static illustration. Like the watch, keep the LCD on top.
+    const m=date.getHours()*60+date.getMinutes();
+    const sun=look.Weather && sampleSky.Sunrise>=0 && sampleSky.Sunrise<sampleSky.Sunset && sampleSky.Sunset<1440;
+    const rise=sun?sampleSky.Sunrise:360, set=sun?sampleSky.Sunset:1080;
+    const night=m<rise || m>=set || !!(stats && stats.asleep);
+    const dusk=!night && (m-rise<50 || set-m<=60);
+    const season=Math.floor(((date.getMonth()+1)%12)/3), winter=!season, fall=season===3, spring=season===1;
+    const code=look.Scene || (look.Weather && sampleSky.DetectedWeather) || 0;
+    const fog=code===10, storm=code===9, snow=code>=6 && code<=8;
+    const heavy=storm || code===5 || code===7, wet=code>=4 && code<=9;
+    const sky=night?'#005':fog?'#aaa':storm?'#55a':dusk?'#faa':code===5?'#55a':
+      wet || code===3?'#aaf':spring?'#5ff':fall?'#fa5':'#5af';
+    const pale=night?'#aaf':'#fff', mist=night?'#55a':'#aff', base=y+ph, right=left+width;
+    ink=night?'#fff':'#000';
+    outline=night?'#000':'#fff';
     rect(left,y,width,ph,sky);
-    outline=night?"#000":"#fff";
-    for (let i=0;i<14;i++) {
-      if (night) rect(cx-84+((i*37)%165),y+5+((i*19)%39),2,2,'#ffffff');
+    if(night && !fog && !storm) {
+      for(let i=0;i<9;i++) rect(left+12+i*31%(width-24),y+7+i*17%26,2,2,pale);
+      const moon=Number.isInteger(sampleSky.MoonPhase)?sampleSky.MoonPhase:4;
+      if(!wet && moon) for(let j=-3;j<=3;j++){
+        const r=Math.abs(j)===3?5:Math.abs(j)===2?8:10, span=Math.floor(r*Math.min(moon,8-moon)/2);
+        rect(right-29+(moon>4?-r:r-span),y+16+j*3,span,3,'#ffa');
+      }
+    } else if(!night && code<3) {
+      const t=(m-rise)/(set-rise), sx=left+26+Math.floor(t*(width-52));
+      const sy=y+13+Math.floor(2*(t-.5)**2*(ph-38)), gold=dusk?'#ffa':'#ff5';
+      rect(sx-6,sy-10,12,20,gold);rect(sx-10,sy-6,20,12,gold);rect(sx-8,sy-8,16,16,gold);
     }
-    if (night) {
-      rect(cx+53,y+10,18,13,'#ffffaa');
-      rect(cx+56,y+7,12,19,'#ffffaa');
-      rect(cx+60,y+6,16,14,sky);
-      ink = '#fff';
-    } else {
-      const sun = Math.floor((hr-6+date.getMinutes()/60)*128/12)-64;
-      const sy = y+10+Math.round(sun*sun*(ph-34)/8192);
-      rect(cx+sun-9,sy-5,18,12,'#ffff55');
-      rect(cx+sun-5,sy-8,10,18,'#ffff55');
-      for (const x of [cx-82,cx+49]) {
-        rect(x,y+21,32,5,'#fff');
-        rect(x+4,y+17,24,7,'#fff');
-        rect(x+10,y+13,12,8,'#fff');
+    function cloud(px,py,n) {
+      const c=heavy?(night?'#55a':'#aaa'):pale;
+      rect(px,py,n,5,storm?'#505':heavy?'#555':mist);
+      rect(px+3,py-3,n-7,5,c);rect(px+8,py-7,n-18,5,c);rect(px+12,py-10,9,4,c);
+    }
+    if(code>=2 && !fog) {
+      cloud(left+12,y+15,heavy?52:38);cloud(right-49,y+21,37);
+      if(code>=3)cloud(cx-37,y+12,45);
+      if(heavy)cloud(right-81,y+12,48);
+    } else if(!night && !fog) {
+      const x=m<(rise+set)/2?right-43:left+30;
+      for(let i=0;i<2;i++){
+        rect(x+14*i-5,y+17-6*i,4,2,'#055');rect(x+14*i+1,y+17-6*i,4,2,'#055');rect(x+14*i-2,y+19-6*i,4,2,'#055');
       }
     }
-    for (let i=0;i<30;i++) {
-      const x = left+Math.floor(width*i/30), step=Math.ceil(width/30), r = Math.min(i,29-i);
-      const hill = 6+(r<5 ? 13+3*r : 28-2*(r-5)), ridge = 6+Math.max(9,18-r);
-      rect(x,y+ph-hill,step,hill,night ? '#5500aa' : dusk ? '#aa55aa' : '#aaaaff');
-      rect(x,y+ph-ridge,step,ridge,night ? '#055' : '#5aa');
+    const far=night?'#50a':fog?'#aff':dusk?'#a5a':['#aaf','#5aa','#0aa','#f55'][season];
+    const near=night?'#055':fog?'#aaa':winter?'#5aa':fall?'#a50':'#0a5';
+    const turf=night?(winter||snow?'#05a':fall?'#505':'#055'):snow?'#fff':['#aff','#af5','#5f5','#fa0'][season];
+    for(let i=0;i<24;i++){
+      const x=left+Math.floor(width*i/24), step=Math.ceil(width/24),r=Math.min(i,23-i);
+      const a=[19,24,30,36,32,27,23,20,18,16,14,14][r];
+      rect(x,base-a,step,a,far);
+      if((winter||snow)&&r>=2&&r<=4)rect(x,base-a,step,r===3?7:4,pale);
+      rect(x,base-11-Math.max(6-r,0)*2,step,25,near);
     }
-    rect(left,y+ph-10,width,10,night ? '#05a' : snow ? '#fff' : season===3 ? '#fa5' : '#5f5');
-    for (const side of [-1,1]) {
-      const x = cx+side*(radius-14), tree = night ? '#000' : '#055';
-      rect(x-1,y+ph-28,3,19,tree);
-      for(let i=0; i<4; i++) rect(x-2-i*2,y+ph-31+i*4,5+i*4,4,tree);
-      if (snow) rect(x-3,y+ph-32,7,3,'#fff');
-      if (season===1 || season===2) rect(x-side*13,y+ph-12,4,4,season===1 ? '#f5a' : '#ff5');
+    rect(left,base-10,width,10,turf);
+    for(const side of [-1,1]){
+      const x=cx+side*(radius-19), bark=night?'#000':'#505';
+      rect(x-2,base-31,5,23,bark);
+      if(winter)for(let i=0;i<4;i++){
+        const r=3+3*i;
+        rect(x-r,base-43+i*6,2*r+1,7,night?'#000':'#055');
+        rect(x-r,base-43+i*6,r+3,3,snow?'#fff':night?'#05a':'#5aa');
+      }else {
+        const dark=spring?'#a05':fall?'#a50':'#050',c=spring?'#f5a':fall?'#f50':'#0a5';
+        const bright=snow?'#fff':night?c:spring?'#faa':fall?'#fa0':'#af5';
+        rect(x-9,base-34,18,14,night?'#000':dark);rect(x-13,base-33,27,11,night?dark:c);
+        rect(x-9,base-39,18,10,night?dark:c);rect(x-6,base-42,12,9,bright);
+        rect(x-11,base-36,10,7,bright);rect(x+4,base-31,5,4,bright);
+        if(spring)rect(x-6,base-34,5,5,'#fff');
+      }
+      if(fog)for(let j=0;j<3;j++) {
+        const py=y+14+j*27+side*5;
+        rect(x-13,py,33,3,pale);rect(x-8,py-3,20,3,pale);
+      }
+      if(wet)for(let j=0;j<(heavy?12:code===8?8:5);j++) {
+        const flake=snow && (code!==8 || j%2);
+        const px=cx+side*(radius-8-Math.floor([2,24,11,30,17,5,21,13,28,8,19,1][j]*(radius-57)/32));
+        const py=y+20+(j*19+(side+1)*7)%(ph-38);
+        rect(px,py,flake?3:2,flake?3:heavy?5:4,pale);
+        if(!flake && heavy)rect(px-2,py+4,2,5,pale);
+      }
     }
+    if(storm)[[2,9],[-1,9],[-4,15],[2,6],[0,5],[-2,4]].forEach(([dx,w],j)=>rect(left+13+dx,y+18+j*4,w,4,'#ff5'));
+    if(fog)rect(left,base-21,width,7,mist);
   }
   pet(ly+8*scale,scale,ink,outline);
   ctx.restore();

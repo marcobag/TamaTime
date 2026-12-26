@@ -48,7 +48,7 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   const bool world=s_studio==2 && !stale && configured && has_image && !detail;
   bool night=false;
   if (world) {
-    night=sky_panel(ctx,tm,cx,py,ph,g.half,s_detail[0] && (s_detail[5]&1));
+    night=sky_panel(ctx,tm,cx,py,ph,g.half,s_detail[0] && (s_detail[5]&1),lcd);
   } else if (detail) {
     details_panel(ctx,cx,py,ph,lcd,g.half,GColorFromHEX(0xAAFFFF));
   } else {

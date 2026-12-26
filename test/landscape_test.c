@@ -1,0 +1,171 @@
+// cc -std=c99 -Wall -Wextra -Werror -pedantic test/landscape_test.c -o /tmp/beeplet-landscape
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+// Model Pebble's two bits per channel. Compare final pixels, so a change
+// hidden under another layer or rounded to the same colour does not count.
+typedef uint32_t GColor;
+#define GColorFromHEX(rgb) ((GColor)(rgb) & 0xC0C0C0u)
+#define GColorBlack GColorFromHEX(0)
+#define GColorWhite GColorFromHEX(0xFFFFFF)
+enum { GCornerNone, GCornersAll=15, MAX_W=238, MAX_H=123 };
+typedef struct { int x,y,w,h; } Rect;
+#define GRect(x,y,w,h) ((Rect){(x),(y),(w),(h)})
+typedef struct { GColor pixel[MAX_H][MAX_W]; } Image;
+typedef struct { Rect panel; Image *image; unsigned fills; GColor color; } GContext;
+static unsigned max_fills;
+
+static void graphics_context_set_fill_color(GContext *ctx, GColor color) {
+  ctx->color=color;
+}
+
+static void graphics_fill_rect(GContext *ctx, Rect r, int radius, int corners) {
+  (void)radius; (void)corners;
+  const Rect p=ctx->panel;
+  assert(r.w>=0 && r.h>=0 && r.x>=p.x && r.y>=p.y);
+  assert(r.x+r.w<=p.x+p.w && r.y+r.h<=p.y+p.h);
+  ++ctx->fills;
+  if (!ctx->image) return;
+  for (int y=r.y; y<r.y+r.h; ++y)
+    for (int x=r.x; x<r.x+r.w; ++x)
+      ctx->image->pixel[y-p.y][x-p.x]=ctx->color;
+}
+
+static void block(GContext *ctx, int x, int y, int w, int h, GColor c) {
+  graphics_context_set_fill_color(ctx,c);
+  graphics_fill_rect(ctx,GRect(x,y,w,h),0,GCornerNone);
+}
+
+static void glint(GContext *ctx, int x, int y, GColor c) {
+  block(ctx,x-3,y,8,2,c);
+  block(ctx,x,y-3,2,8,c);
+}
+
+#include "../TamaTime/src/c/landscape.h"
+#include "../TamaTime/src/c/world_motion.h"
+
+typedef struct { int cx, top, h, half; } Panel;
+static const Panel screens[]={{100,106,94,93},{100,89,110,100},{130,97,108,106},{130,80,123,119}};
+static bool lcd[16][32];
+
+static bool draw(Panel p, int month, int minute, uint8_t code, unsigned phase,
+                 bool asleep, bool valid, unsigned rise, unsigned set, Image *image) {
+  struct tm now={.tm_mon=month-1,.tm_mday=15,.tm_hour=minute/60,.tm_min=minute%60};
+  uint8_t sky[]={code,rise&255,rise>>8,set&255,set>>8,4};
+  GContext ctx={.panel=GRect(p.cx-p.half,p.top,2*p.half,p.h),.image=image};
+  assert(p.h<=MAX_H && 2*p.half<=MAX_W);
+  if (image) memset(image,0,sizeof(*image));
+  bool night=landscape(&ctx,&now,p.cx,p.top,p.h,p.half,asleep,sky,valid,phase,lcd);
+  assert(ctx.fills>0);
+  if (ctx.fills>max_fills) max_fills=ctx.fills;
+  return night;
+}
+
+static void daytime(Panel p, int month, uint8_t code, unsigned phase, Image *image) {
+  bool night=draw(p,month,581,code,phase,false,true,360,1080,image);
+  assert(!night);
+}
+
+static void distinct(Panel p) {
+  static Image frames[11], next;
+  for (int code=1; code<=10; ++code) {
+    daytime(p,4,code,0,&frames[code]);
+    for (int other=1; other<code; ++other)
+      assert(memcmp(&frames[code],&frames[other],sizeof(next))!=0);
+    if (code>=4) {
+      daytime(p,4,code,4,&next);
+      assert(memcmp(&frames[code],&next,sizeof(next))!=0);
+    }
+  }
+  for (int season=0; season<4; ++season) {
+    daytime(p,1+3*season,1,0,&frames[season]);
+    for (int other=0; other<season; ++other)
+      assert(memcmp(&frames[season],&frames[other],sizeof(next))!=0);
+  }
+  // The same inputs must give identical pixels regardless of intervening calls.
+  daytime(p,1,1,0,&next);
+  assert(memcmp(&frames[0],&next,sizeof(next))==0);
+  // Expired weather cannot keep reporting a thunderstorm.
+  daytime(p,1,0,0,&next);
+  draw(p,1,581,9,0,false,false,421,1017,&frames[0]);
+  assert(memcmp(&frames[0],&next,sizeof(next))==0);
+}
+
+static void check_daylight(Panel p) {
+  static const unsigned samples[][3]={
+    {1,421,1017},{1,500,500},{1,900,450},{1,360,1440},{1,65535,65535},{0,421,1017}
+  };
+  for (unsigned i=0; i<sizeof(samples)/sizeof(*samples); ++i) {
+    const unsigned *s=samples[i];
+    int start=i==0?421:360, end=i==0?1017:1080;
+    int times[]={0,start-1,start,start+49,start+50,end-60,end-1,end,1439};
+    for (unsigned j=0; j<sizeof(times)/sizeof(*times); ++j) {
+      int t=times[j];
+      bool night=draw(p,12,t,9,0,false,s[0],s[1],s[2],NULL);
+      assert(night==(t<start || t>=end));
+    }
+  }
+  assert(draw(p,7,720,1,0,true,true,360,1080,NULL));
+}
+
+static void motion_limits(void) {
+  WorldMotion clock={.hold_ms=50};
+  for(unsigned i=0;i<1000;i++){
+    world_advance(&clock,false,false,80,false);
+    world_advance(&clock,true,true,80,false);
+    world_advance(&clock,true,false,20,false);
+  }
+  assert(!clock.phase && !clock.remainder_ms);
+  for(unsigned i=1;i<=1280;i++){
+    world_advance(&clock,true,false,21,false);
+    assert(clock.phase==(uint8_t)(i/5) && clock.remainder_ms==50*(i%5));
+  }
+  clock.hold_ms=800;
+  world_advance(&clock,true,false,5,true);
+  assert(clock.phase==3 && clock.remainder_ms==50);
+  world_advance(&clock,true,false,10,false);
+  assert(clock.phase==3 && clock.remainder_ms==50);
+  // A pet that is off-centre still has a protected gutter at either edge.
+  lcd[0][0]=lcd[15][31]=true;
+  for(unsigned i=0;i<sizeof(screens)/sizeof(*screens);i++){
+    Panel p=screens[i];
+    int scale=(int[]){5,6,6,7}[i];
+    QuietValley q=lw_edges(lcd,p.cx,p.half,p.h);
+    assert(q.left<=p.cx-16*scale-4 && q.right>=p.cx+16*scale+4);
+  }
+  memset(lcd,0,sizeof(lcd));
+}
+
+int main(void) {
+  motion_limits();
+  for (int y=3; y<14; ++y) for (int x=9; x<23; ++x)
+    lcd[y][x]=x==9 || x==22 || y==3 || y==13 || (y==7 && (x==12 || x==19));
+  bool original[16][32];
+  memcpy(original,lcd,sizeof(lcd));
+  for (unsigned i=0; i<sizeof(screens)/sizeof(*screens); ++i) {
+    distinct(screens[i]);
+    check_daylight(screens[i]);
+    // Exercise every phase without rasterizing thousands of entire screens.
+    for (unsigned phase=0; phase<256; ++phase)
+      for (int code=0; code<=10; ++code)
+        draw(screens[i],1+3*(phase%4),(int)(phase*47%1440),code,phase,false,true,360,1080,NULL);
+  }
+  assert(memcmp(original,lcd,sizeof(lcd))==0);
+  for (int h=34; h<=90; ++h) {
+    Panel p={100,72,h,90};
+    check_daylight(p);
+    // Alternate edge-to-edge LCD, blank LCD and a character against one side.
+    memset(lcd,h%3==0,sizeof(lcd));
+    if (h%3==1) for (int y=0; y<16; ++y) lcd[y][h%2?0:31]=true;
+    for (int code=0; code<=10; ++code)
+      for (unsigned phase=0; phase<256; phase+=17)
+        draw(p,1+3*(phase%4),(int)(phase*43%1440),code,phase,false,true,360,1080,NULL);
+  }
+  assert(max_fills<=180);
+  printf("Landscapes, seasons, motion, daylight and clipping OK, peak %u fills per scene\n",max_fills);
+  return 0;
+}

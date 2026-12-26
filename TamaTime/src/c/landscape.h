@@ -1,0 +1,261 @@
+#ifndef BEEPLET_LANDSCAPE_H
+#define BEEPLET_LANDSCAPE_H
+
+// A pure renderer. No timer, allocation, radio, sensor or persistence. Each
+// frame is reconstructed from the current minute and the pet's playback phase.
+enum { LW_LOCAL, LW_CLEAR, LW_PARTIAL, LW_CLOUD, LW_DRIZZLE, LW_RAIN,
+       LW_FLURRY, LW_SNOW, LW_SLEET, LW_STORM, LW_FOG };
+enum { LW_WINTER, LW_SPRING, LW_SUMMER, LW_FALL };
+
+static int lw_wave(unsigned n) {
+  int p = n & 31;
+  return (p < 16 ? p : 31-p)-7;
+}
+
+// Protect the entire silhouette, including open mouths and the space between
+// the ears. Also leave room in the centre for the pet's next step.
+typedef struct { int left, right; } QuietValley;
+static QuietValley lw_edges(bool lcd[16][32], int cx, int half, int h) {
+  int scale = half==119 ? 7 : half==106 || half==100 ? 6 : (h-6)/16;
+  if (half<=93 && scale>5) scale=5;
+  int lo=10, hi=21;
+  for (int row=0; row<16; row++) {
+    for (int col=0;col<lo;col++) if (lcd[row][col]) { lo=col; break; }
+    for (int col=31;col>hi;col--) if (lcd[row][col]) { hi=col; break; }
+  }
+  return (QuietValley){cx+(lo-16)*scale-4,cx+(hi-15)*scale+4};
+}
+
+static void lw_cloud(GContext *ctx, int x, int y, int w, GColor top, GColor shade) {
+  block(ctx,x,y,w,5,shade);
+  block(ctx,x+3,y-3,w-7,5,top);
+  block(ctx,x+8,y-7,w-18,5,top);
+  block(ctx,x+12,y-10,9,4,top);
+}
+
+static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snowy,unsigned phase) {
+  GColor bark=night ? GColorBlack : GColorFromHEX(0x550055);
+  block(ctx,x-2,base-22,5,23,bark);
+  if (season==LW_WINTER) {
+    // Layered firs with cool highlights even on dry winter days.
+    for (int i=0;i<4;i++) {
+      int r=3+3*i,y=base-34+i*6;
+      block(ctx,x-r,y,2*r+1,7,night?GColorBlack:GColorFromHEX(0x005555));
+      block(ctx,x-r,y,r+3,3,snowy?GColorWhite:night?GColorFromHEX(0x0055AA):GColorFromHEX(0x55AAAA));
+    }
+    return;
+  }
+  bool spring=season==LW_SPRING, fall=season==LW_FALL;
+  GColor deep=spring ? GColorFromHEX(0xAA0055) : fall ? GColorFromHEX(0xAA5500) : GColorFromHEX(0x005500);
+  GColor mid=spring ? GColorFromHEX(0xFF55AA) : fall ? GColorFromHEX(0xFF5500) : GColorFromHEX(0x00AA55);
+  GColor bright=spring ? GColorFromHEX(0xFFAAAA) : fall ? GColorFromHEX(0xFFAA00) : GColorFromHEX(0xAAFF55);
+  if(night) { bright=mid; mid=deep; deep=GColorBlack; }
+  int sway=lw_wave(phase)/7;
+  block(ctx,x-7,base-16,16,6,deep);
+  block(ctx,x-13,base-24,27,11,deep);
+  block(ctx,x-12,base-25,24,9,mid);
+  block(ctx,x-8+sway,base-30,18,8,mid);
+  block(ctx,x-5+sway,base-33,11,8,bright);
+  block(ctx,x-10+sway,base-27,9,7,bright);
+  block(ctx,x+4,base-22,5,4,bright);
+  if (spring) {
+    glint(ctx,x-6+sway,base-23,night?GColorFromHEX(0xFFAAAA):GColorWhite);
+    block(ctx,x+3,base-28,3,3,GColorWhite);
+  }
+  if(snowy) {
+    block(ctx,x-6+sway,base-34,14,4,GColorWhite);
+    block(ctx,x-13,base-27,8,4,GColorWhite);
+  }
+}
+
+static void lw_moon(GContext *ctx,int x,int y,int phase) {
+  for(int j=-3;j<=3;j++) {
+    int r=(j==-3 || j==3)?5:(j==-2 || j==2)?8:10;
+    int span=r*(phase>4 ? 8-phase : phase)/2;
+    if(span) block(ctx,x+(phase>4?-r:r-span),y+j*3,span,3,GColorFromHEX(0xFFFFAA));
+  }
+}
+
+static void lw_bolt(GContext *ctx,int x,int y,unsigned phase) {
+  // A small stepped fork stays visible. Its tip pulses gently. Never flash
+  // the display, switch the backlight on or invert the pet.
+  bool pulse=((phase>>1)&15)<3;
+  GColor spark=GColorFromHEX(0xFFFF55);
+  block(ctx,x+2,y,9,4,spark);
+  block(ctx,x-1,y+4,9,4,spark);
+  block(ctx,x-4,y+8,15,4,spark);
+  block(ctx,x+2,y+12,6,4,spark);
+  if(pulse) spark=GColorWhite;
+  block(ctx,x,y+16,5,4,spark);
+  block(ctx,x-2,y+20,4,3,spark);
+  if(pulse) block(ctx,x-4,y+23,3,3,GColorFromHEX(0xFFFFAA));
+}
+
+static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int half,
+                      bool sleeping,const uint8_t weather[6],bool valid,unsigned phase,
+                      bool lcd[16][32]) {
+  int m=tm->tm_hour*60+tm->tm_min;
+  int rise=weather[1]+256*weather[2],set=weather[3]+256*weather[4];
+  if (!valid || rise>=set || set>=1440) { rise=360; set=1080; }
+  const int code=valid && weather[0]<=LW_FOG ? weather[0] : LW_LOCAL;
+  bool night=sleeping || m<rise || m>=set;
+  bool dusk=!night && (m-rise<50 || set-m<=60);
+  int season=((tm->tm_mon+1)%12)/3;
+  bool storm=code==LW_STORM, fog=code==LW_FOG;
+  bool heavy=storm || code==LW_RAIN || code==LW_SNOW;
+  bool snow=code==LW_FLURRY || code==LW_SNOW || code==LW_SLEET;
+  bool wet=code>=LW_DRIZZLE && code<=LW_STORM;
+  bool winter=season==LW_WINTER,spring=season==LW_SPRING,fall=season==LW_FALL;
+  int x=cx-half,w=2*half,base=top+h;
+  GColor sky=night ? GColorFromHEX(0x000055) :
+    fog ? GColorFromHEX(0xAAAAAA) : storm ? GColorFromHEX(0x5555AA) :
+    dusk ? GColorFromHEX(0xFFAAAA) : code==LW_RAIN ? GColorFromHEX(0x5555AA) :
+    code==LW_CLOUD || wet ? GColorFromHEX(0xAAAAFF) :
+    spring ? GColorFromHEX(0x55FFFF) : fall ? GColorFromHEX(0xFFAA55) : GColorFromHEX(0x55AAFF);
+  graphics_context_set_fill_color(ctx,sky);
+  graphics_fill_rect(ctx,GRect(x,top,w,h),10,GCornersAll);
+  if(h<58) return night;
+  QuietValley quiet=lw_edges(lcd,cx,half,h);
+  unsigned frame=(phase+(unsigned)m*3u)&255;
+  int wind=lw_wave(frame/2);
+  GColor pale=night?GColorFromHEX(0xAAAAFF):GColorWhite;
+  GColor mist=night?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAFFFF);
+  if(night && !fog && !storm) {
+    for(int i=0;i<9;i++){
+      int px=x+12+(i*31)%(w-24),py=top+7+(i*17)%26;
+      if(px<quiet.left || px>quiet.right) block(ctx,px,py,2,2,pale);
+    }
+    if(!wet) {
+      glint(ctx,x+28,top+14,(frame&8)?pale:GColorWhite);
+      lw_moon(ctx,x+w-29,top+16,weather[5]&7);
+    }
+  } else if(!night && code<LW_CLOUD) {
+    int t=(m-rise)*128/(set-rise);
+    int sx=x+26+t*(w-52)/128,sy=top+13+((t-64)*(t-64)*(h-38))/8192;
+    GColor gold=dusk?GColorFromHEX(0xFFFFAA):GColorFromHEX(0xFFFF55);
+    block(ctx,sx-6,sy-10,12,20,gold);
+    block(ctx,sx-10,sy-6,20,12,gold);
+    block(ctx,sx-8,sy-8,16,16,gold);
+    block(ctx,sx-4,sy-8,7,3,GColorFromHEX(0xFFFFAA));
+  }
+
+  if(code>=LW_PARTIAL && !fog) {
+    GColor light=heavy?GColorFromHEX(0xAAAAAA):pale;
+    GColor shade=storm?GColorFromHEX(0x550055):heavy?GColorFromHEX(0x555555):
+      night?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAFFFF);
+    if(night) light=storm?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAAAFF);
+    lw_cloud(ctx,x+12+wind,top+15,heavy?52:38,light,shade);
+    lw_cloud(ctx,x+w-49+wind,top+21,37,light,shade);
+    if(code>=LW_CLOUD) lw_cloud(ctx,cx-37+wind,top+12,45,light,shade);
+    if(heavy) lw_cloud(ctx,x+w-81+wind,top+12,48,light,shade);
+  } else if(!night && !fog) {
+    // Two small birds bank in opposite phases near the quieter horizon.
+    int px=(m<(rise+set)/2 ? x+w-43 : x+30)+wind;
+    for(int i=0;i<2;i++) {
+      int bx=px+14*i,by=top+19-i*6,dy=((frame/2+i)&1)?-2:1;
+      if(bx-5<quiet.right && bx+6>quiet.left) continue;
+      GColor bird=GColorFromHEX(0x005555);
+      block(ctx,bx-5,by+dy,4,2,bird);block(ctx,bx+1,by+dy,4,2,bird);
+      block(ctx,bx-2,by,4,2,bird);
+    }
+  }
+  // Two stepped ridges slope down towards the character. Mirror the
+  // profile using whole spans rather than drawing individual pixels.
+  GColor far=night?GColorFromHEX(0x5500AA):fog?GColorFromHEX(0xAAFFFF):dusk?GColorFromHEX(0xAA55AA):
+    winter?GColorFromHEX(0xAAAAFF):fall?GColorFromHEX(0xFF5555):spring?GColorFromHEX(0x55AAAA):GColorFromHEX(0x00AAAA);
+  GColor near=night?GColorFromHEX(0x005555):fog?GColorFromHEX(0xAAAAAA):winter?GColorFromHEX(0x55AAAA):
+    fall?GColorFromHEX(0xAA5500):GColorFromHEX(0x00AA55);
+  GColor turf=night?(winter||snow?GColorFromHEX(0x0055AA):fall?GColorFromHEX(0x550055):GColorFromHEX(0x005555)):
+    snow?GColorWhite:winter?GColorFromHEX(0xAAFFFF):fall?GColorFromHEX(0xFFAA00):
+    spring?GColorFromHEX(0xAAFF55):GColorFromHEX(0x55FF55);
+  static const uint8_t peaks[12]={19,24,30,36,32,27,23,20,18,16,14,14};
+  for(int i=0;i<24;i++) {
+    int r=i<12?i:23-i;
+    int a=peaks[r],l=1+i*(w-2)/24,step=1+(i+1)*(w-2)/24-l;
+    block(ctx,x+l,base-a,step,a-6,far);
+    if((winter||snow) && r>=2 && r<=4)
+      block(ctx,x+l,base-a,step,r==3?7:4,pale);
+    int b=11+(r<6?(6-r)*2:0);
+    block(ctx,x+l,base-b,step,b-6,near);
+  }
+  block(ctx,x+1,base-10,w-2,4,turf);
+  block(ctx,x+3,base-6,w-6,3,turf);
+  block(ctx,x+7,base-3,w-14,3,turf);
+  for(int side=-1;side<=1;side+=2) {
+    int tx=cx+side*(half-19);
+    lw_tree(ctx,tx,base-9,season,night,snow,frame);
+    if(!winter && !snow && !fog) {
+      for(int i=0;i<3;i++) {
+        int px=tx-side*(12+10*i);
+        GColor tip=fall?GColorFromHEX(0xFF5500):spring?GColorFromHEX(0xFF55AA):GColorFromHEX(0xFFFF55);
+        if(night || fall) block(ctx,px,base-7+(i%2)*2,4,2,tip);
+        else {block(ctx,px,base-12-i%2,2,5,GColorFromHEX(0x005500));block(ctx,px-1,base-14-i%2,5,4,tip);}
+      }
+    }
+  }
+  if(fog) {
+    // Two shallow banks of mist cross the distant hills. The foreground
+    // remains darker so it is distinct from the shape of the pet.
+    int level=base-18;
+    block(ctx,x+1,level,w-2,4,mist);
+    block(ctx,x+4,level-3,w-8,3,mist);
+    for(int i=0;i<6;i++) {
+      int y=top+13+i*(h-33)/5,width=26+((i*17)%24);
+      int dx=lw_wave(frame+i*4);
+      int l=(i&1)? x+11+dx : x+w-13-width+dx;
+      GColor haze=i%2?mist:pale;
+      block(ctx,l,y,width,3,haze);
+      block(ctx,l+6,y-3,width-9,3,haze);
+      block(ctx,l+12,y-5,10,2,haze);
+    }
+  } else if(wet) {
+    // Stratify the two gutters independently. Multiplying X and Y by a
+    // shared index creates visible stripes on certain panel dimensions.
+    static const uint8_t lanes[12]={2,24,11,30,17,5,21,13,28,8,19,1};
+    static const uint8_t rows[12]={3,24,16,8,30,21,12,27,19,10,1,29};
+    int n=heavy?12:code==LW_SLEET?8:5;
+    int span=half-57,range=h-37;
+    for(int i=0;i<2*n;i++) {
+      int lane=i/2,side=i&1;
+      bool flake=snow && (code!=LW_SLEET || (i&2));
+      int drift=flake?lw_wave(frame+i*5)/2:0;
+      int dx=9+lanes[(lane+3*side)%12]*span/32+drift;
+      int px=side?x+w-dx-3:x+dx;
+      if(px+5>quiet.left && px-4<quiet.right) continue;
+      int y=top+20+(rows[lane]*range/32+side*13+(int)frame*(flake?2:heavy?7:4))%range;
+      if(storm && px<x+27 && y<top+47) continue;
+      if (flake) {
+        if(heavy && i%5==0) glint(ctx,px,y,pale);
+        else block(ctx,px,y,3,3,pale);
+      } else {
+        block(ctx,px,y,2,heavy?5:4,pale);
+        if(heavy) block(ctx,px-2,y+4,2,5,pale);
+      }
+    }
+    if(storm) {
+      int bolt=(quiet.left-x>=25 || x+w-quiet.right<26) ? x+13 : x+w-16;
+      lw_bolt(ctx,bolt,top+18,frame);
+    }
+  } else if(!winter && !sleeping) {
+    for(int i=0;i<4;i++) {
+      int dx=22+i*5+lw_wave(frame+i*5);
+      int px=(i&1)?x+w-dx:x+dx;
+      if(px+5>quiet.left && px-5<quiet.right) continue;
+      int y=top+23+((int)frame+i*11)%(h-35);
+      if(night) {
+        if((frame+i*7)&8) glint(ctx,px,y,GColorFromHEX(0xFFFF55));
+        else block(ctx,px,y,2,2,GColorFromHEX(0xFFAA00));
+      } else if(spring || fall) {
+        block(ctx,px,y,4,3,spring?GColorFromHEX(0xFF55AA):GColorFromHEX(0xFF5500));
+        block(ctx,px+2,y-2,3,2,spring?GColorWhite:GColorFromHEX(0xFFAA00));
+      } else if(i==1) {
+        int lift=frame&1?3:1;
+        block(ctx,px-4,y-lift,4,4,GColorFromHEX(0xFFAA00));
+        block(ctx,px+2,y-lift,4,4,GColorFromHEX(0xFFAA00));
+        block(ctx,px,y-1,2,4,GColorBlack);
+      }
+    }
+  }
+  return night;
+}
+#endif

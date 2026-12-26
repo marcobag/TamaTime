@@ -18,6 +18,7 @@ const bundle = process.env.PBW_PATH && require('node:child_process').execFileSyn
 // Exercise the same Clay package loaded by the SDK. No live Pebble or server.
 function phone(saved = valid, rejectPower = false, platform = 'emery') {
   const handlers = {}, sent = [], pending = [], requests = [], timers = [], logs = [], urls = [];
+  const subscriptions = [];
   const store = new Map([['TAMATIME_LINK', JSON.stringify(saved)]]);
   const keys = { RequestState: 10007, Draws: 10014 };
   let now = 100000;
@@ -51,8 +52,10 @@ function phone(saved = valid, rejectPower = false, platform = 'emery') {
       getActiveWatchInfo() { return {platform}; },
       subscribeToSource(c) {
         assert.equal(c.item,'location');
+        const source = {config:c, stopped:false};
+        subscriptions.push(source);
         c.onData({instances:[{properties:{ condition_code:{shortText:{text:'light_rain'}} }}]});
-        return {unsubscribe(){}};
+        return {unsubscribe(){source.stopped=true;}};
       },
       addEventListener(name, fn) { (handlers[name] ||= []).push(fn); },
       sendAppMessage(packet, ack, nack) {
@@ -80,7 +83,7 @@ function phone(saved = valid, rejectPower = false, platform = 'emery') {
   }
   emit('ready');
   return {
-    sent, requests, timers, logs, urls, emit, pending, store,
+    sent, requests, timers, logs, urls, emit, pending, store, subscriptions,
     config(data) {
       let result;
       emit('configmessage', {data, respond(out) { result = structuredClone(out); }});
@@ -371,6 +374,159 @@ test('v4 instant preferences and opt-in weather merge into the existing minute r
   assert.equal(p.requests.length,2);
 });
 
+test('Living World keeps six weather bytes and only shows explicitly reported fog or storms', () => {
+  const codes = ['unknown','sun','partly_cloudy','cloudy','light_rain','heavy_rain',
+    'light_snow','heavy_snow','rain_and_snow'];
+  const cases = [
+    ...codes.map((code,i)=>[code,null,i]),
+    ['heavy_rain','Temporali sparsi',9], ['light_rain','Temporale con pioggia',9],
+    ['unknown','Thunderstorms',9], ['cloudy','Isolated Thunderstorms',9],
+    ['heavy_rain','Rain with thunder',9], ['thunderstorm',null,9], ['t_storms',null,9],
+    ['unknown','NEBBIA',10], ['cloudy','Banchi di nebbia',10], ['sun','Foggy',10],
+    ['fog',null,10], ['freezing_fog',null,10], ['cloudy','Dense fog',10],
+    ['heavy_rain','No thunderstorms',5], ['light_rain','Chance of thunderstorms',4],
+    ['heavy_rain','Temporali possibili',5], ['unknown','Senza nebbia',0],
+    ['unknown','Fog clearing tomorrow',0], ['cloudy','Rainstorm',3], ['heavy_rain','Storm surge',5],
+    ['unknown','high humidity',0], ['cloudy','x'.repeat(500)+' fog',3], [null,{},0]
+  ];
+  for (const model of ['emery','gabbro']) {
+    const p = phone({...valid,Style:2,Weather:true},false,model);
+    p.ack();
+    const sub = p.subscriptions[0].config;
+    assert.equal(sub.category,'weather');
+    assert.equal(sub.limit,1);
+    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset']);
+    for (const [i,[code,text,expected]] of cases.entries()) {
+      p.request();
+      const before = p.sent.length;
+      const properties = {
+        condition_code:{[i%2 ? 'shortText':'longText']:{text:code}},
+        condition:{[i%2 ? 'longText':'shortText']:{text}},
+        humidity:{numericValue:{value:100}}
+      };
+      sub.onData({instances:[{properties},{properties:{condition_code:{shortText:{text:'fog'}}}}]});
+      const view = p.config({type:'load'});
+      assert.equal(view.Scene,0);
+      assert.equal(view.WeatherCode,expected,code+' '+text);
+      assert.equal(view.DetectedWeather,expected);
+      assert.ok(view.MoonPhase>=0 && view.MoonPhase<=7);
+      assert.equal(p.sent.length,before,'source callbacks and previews are local');
+      p.requests.at(-1).respond({motion:image});
+      assert.deepEqual(p.sent.at(-1),{MotionData:image,WeatherData:[expected,255,255,255,255,view.MoonPhase]});
+      p.ack();
+    }
+    assert.equal(p.subscriptions.length,1);
+    assert.equal(p.requests.length,cases.length+1);
+    assert.equal(p.timers.length,0);
+    assert.equal(p.store.size,1);
+  }
+});
+
+test('fixed scenes ride the preferences packet, never subscribe without opt-in and preserve queued images',()=>{
+  const p = phone({...valid,Style:2,Weather:false});
+  const initial=p.config({type:'load'});
+  assert.equal(initial.Scene,0);
+  assert.deepEqual([initial.WeatherCode,initial.DetectedWeather,initial.Sunrise,initial.Sunset],[0,0,65535,65535]);
+  // Hold the initial settings ACK, then change the scene while an image is queued.
+  p.requests[0].respond({motion:image});
+  assert.ok(p.config({type:'look',Scene:9}).ok);
+  assert.equal(p.sent.length,1);
+  p.ack();
+  const storm=[9,255,255,255,255,initial.MoonPhase];
+  assert.deepEqual(p.sent.at(-1),{...p.sent[0],WeatherData:storm});
+  p.ack();
+  assert.deepEqual(p.sent.at(-1),{MotionData:image,WeatherData:storm});
+  p.ack();
+  for (let scene=10;scene>=0;scene--){
+    const before=p.sent.length;
+    assert.ok(p.config({type:'look',Scene:scene,WeatherCode:100,DetectedWeather:8,Sunrise:9}).ok);
+    assert.equal(p.sent.length,before+1);
+    assert.deepEqual(p.sent.at(-1),{...p.sent[0],WeatherData:[scene,255,255,255,255,initial.MoonPhase]});
+    const view=p.config({type:'load'});
+    assert.equal(view.WeatherCode,scene);
+    assert.equal(view.DetectedWeather,0);
+    p.ack();
+  }
+  assert.ok(p.config({type:'look',BatteryView:2}).ok);
+  assert.ok(!('WeatherData' in p.sent.at(-1)));
+  assert.equal(p.requests.length,1);
+  assert.equal(p.timers.length,0);
+  assert.equal(p.subscriptions.length,0);
+  assert.ok(!JSON.stringify(p.sent).includes(ID));
+  assert.ok(!JSON.stringify(p.sent).includes(URL_BASE));
+});
+
+test('forced scenes preserve solar times, clear stale readings and reject disabled subscription callbacks',()=>{
+  const p=phone({...valid,Style:1,Weather:true,Scene:10},false,'gabbro');
+  p.ack();
+  assert.equal(p.subscriptions.length,0);
+  p.config({type:'look',Style:2});
+  assert.equal(p.sent.at(-1).WeatherData[0],10);
+  p.ack();
+  const sub=p.subscriptions[0].config;
+  const localMinutes=sec=>new Date(sec*1000).getHours()*60+new Date(sec*1000).getMinutes();
+  const rise=localMinutes(20400), set=localMinutes(68400);
+  const times=[rise&255,rise>>8,set&255,set>>8];
+  const event={instances:[{properties:{
+    condition_code:{shortText:{text:'heavy_rain'}},
+    sunrise:{timestamp:{value:20400}}, sunset:{timestamp:{value:68400}}
+  }}],validUntilMs:159999};
+  sub.onData(event);
+  const view=p.config({type:'load'});
+  assert.deepEqual([view.WeatherCode,view.DetectedWeather,view.Sunrise,view.Sunset],[10,5,rise,set]);
+  p.requests[0].respond({motion:image});
+  assert.deepEqual(p.sent.at(-1).WeatherData,[10,...times,view.MoonPhase]);
+  p.ack();
+  p.config({type:'look',Scene:0});
+  assert.deepEqual(p.sent.at(-1).WeatherData,[5,...times,view.MoonPhase]);
+  p.ack();
+  p.request();
+  p.requests[1].respond({motion:image});
+  assert.deepEqual(p.sent.at(-1).WeatherData.slice(0,5),[0,255,255,255,255]);
+  p.ack();
+  delete event.validUntilMs;
+  sub.onData(event);
+  sub.onError({message:ID});
+  assert.equal(p.config({type:'load'}).DetectedWeather,0);
+  sub.onData(event);
+  p.config({type:'look',Weather:false});
+  assert.ok(p.subscriptions[0].stopped);
+  assert.deepEqual(p.sent.at(-1).WeatherData.slice(0,5),[0,255,255,255,255]);
+  p.ack();
+  sub.onData(event);
+  assert.equal(p.config({type:'load'}).DetectedWeather,0);
+  assert.equal(p.subscriptions.length,1);
+  assert.equal(p.requests.length,2);
+  assert.equal(p.timers.length,0);
+  assert.deepEqual(p.logs,[]);
+});
+
+test('Scene validates live values, Clay strings, restarts and older settings forms',()=>{
+  const p=phone({...valid,Style:2,Scene:9});
+  p.emit('showConfiguration');
+  for (const label of ['Scena','Automatica','Pioggia debole','Pioggia forte','Temporale','Nebbia']) assert.ok(p.urls[0].includes(label));
+  p.ack();
+  p.save({PebbleID:'',Scene:'10'});
+  assert.equal(p.config({type:'load'}).Scene,10);
+  p.ack();
+  p.save({PebbleID:''});
+  p.ack();
+  const saved=JSON.parse(p.store.get('TAMATIME_LINK'));
+  assert.equal(saved.Scene,10);
+  const next=phone(saved,false,'gabbro');
+  assert.equal(next.config({type:'load'}).Scene,10);
+  for(const scene of [11,3.2,-1,'9','01',null,true,NaN,Infinity,['5'],{}]){
+    p.config({type:'look',Scene:scene});
+    assert.equal(p.config({type:'load'}).Scene,0);
+    p.ack();
+  }
+  for(const scene of ['11','09','1e1',['9'],true]){
+    p.save({PebbleID:'',Scene:scene});
+    assert.equal(p.config({type:'load'}).Scene,0);
+    p.ack();
+  }
+});
+
 test('each dial preference occupies only its assigned bits and resets to zero', () => {
   const cases = [
     ['BatteryView', 0, 3, 0], ['DateView', 0, 7, 2], ['ClockFormat', 0, 2, 5],
@@ -462,7 +618,7 @@ test('invalid dial fields cannot spill into adjacent options or enable extra vib
 });
 
 test('all five smaller platforms share time, date and battery controls without erasing modern options', () => {
-  const hidden = {Style:2, SecondLook:false, Weather:true, Accent:4, InfoView:2,
+  const hidden = {Style:2, SecondLook:false, Weather:true, Scene:9, Accent:4, InfoView:2,
     DisconnectView:1, QuietIcon:true, PetVibration:false, DisconnectVibe:true, HourlyVibe:true};
   const defaults = {BatteryView:0, DateView:0, ClockFormat:0, LeadingZero:true, DateLanguage:0, LowPower:false};
   const prefs = {BatteryView:3, DateView:7, ClockFormat:2, LeadingZero:false, DateLanguage:1, LowPower:true};
@@ -475,14 +631,16 @@ test('all five smaller platforms share time, date and battery controls without e
     const view = p.config({type:'load'});
     for (const [k,v] of Object.entries(defaults)) assert.equal(view[k], v, k);
     for (const k of Object.keys(hidden)) assert.ok(!(k in view), k);
+    for (const k of ['WeatherCode','DetectedWeather','Sunrise','Sunset','MoonPhase']) assert.ok(!(k in view), k);
+    assert.equal(p.subscriptions.length,0);
     p.emit('showConfiguration');
     const html = p.urls[0];
     for (const label of ['Solo icona', 'Solo percentuale', 'Nascosta', 'SAB 26/12', '24 ore',
       'Zero iniziale', 'Lingua della data', 'Nascondi i secondi']) assert.ok(html.includes(label), label);
-    for (const label of ['Living World', 'Secondo sguardo', 'Meteo Pebble', 'Lilla', 'Vibra a ogni ora', ID])
+    for (const label of ['Living World', 'Secondo sguardo', 'Meteo Pebble', 'Temporale', 'Nebbia', 'Lilla', 'Vibra a ogni ora', ID])
       assert.ok(!html.includes(label), label);
     assert.equal(html.includes('Alla luce'), model === 'flint');
-    const excluded = {Style:0, SecondLook:true, Weather:false, Accent:0, DisconnectVibe:false};
+    const excluded = {Style:0, SecondLook:true, Weather:false, Scene:3, Accent:0, DisconnectVibe:false};
     assert.ok(p.config({type:'look', ...prefs, ...excluded, MotionMode:1}).ok);
     assert.equal(p.sent.at(-1).DialPrefs, bits);
     assert.equal(p.sent.at(-1).MotionMode, 1);

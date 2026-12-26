@@ -5,9 +5,14 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.0
+## Beeplet 5.1
 
-Install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
+If you already use 5.0, update just the **Beeplet** watchface. Keep Beeplet
+Care 5.0 installed. The watchface UUID, profile, AppMessage keys, network
+permissions and plugin contract stay the same. The new **Scena** setting
+defaults to **Automatica** and keeps your previous weather preference.
+
+For a new installation, install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
 the watchface once. Its bundled phone plugin runs when requested, including
 while Care is in the foreground. The watchface still works on its own.
 
@@ -71,6 +76,45 @@ run uses one fill. Living World draws the landscape first and adds a one-pixel
 outline around the lit shape. The LCD becomes white with a black border at
 night. There are no extra scene timers or network requests. Reduced-height
 views on Time 2 and Round 2 reserve space for the time before showing details.
+
+## Living World on Time 2 and Round 2
+
+Select **Living World** in the watchface settings. **Scena → Automatica**
+follows the first Pebble weather location when **Meteo locale** and Location
+access are enabled. Any of the ten scenes can be selected explicitly, even
+with weather off. This overrides only the condition. Time, seasonal colours,
+sleep and lunar phase still follow the clock and pet. The phone shows a
+static illustration. The watch draws its own pixel artwork.
+
+| WeatherData byte 0 | Scene |
+| --- | --- |
+| 0 | Seasonal landscape without reported precipitation |
+| 1–3 | Clear, partly cloudy, overcast |
+| 4–5 | Sparse vertical drops, dense slanting rain |
+| 6–8 | Light snow, heavy snow, rain and snow |
+| 9 | Thunderstorm with a small lightning bolt at the side |
+| 10 | Fog banks |
+
+The [Pebble weather source](https://developer.repebble.com/guides/plugins/preview/)
+defines standard codes through 8 in this mapping. Beeplet also checks the
+provider's current condition for explicit thunderstorm and fog descriptions
+in English and Italian. Some providers only supply the standard codes. Heavy
+rain alone stays heavy rain. Missing weather never causes falling snow in
+December. Mountain tops can still be white. Bytes 1–4 remain local sunrise
+and sunset minutes, little endian, and byte 5 holds the estimated moon phase.
+
+Scenery advances only on existing LCD playback callbacks, using elapsed pose
+durations quantized to 250 ms. At rest the sky changes with the minute. At
+20% or less on battery, in detail view, during sleep or pause and out of focus,
+there is no extra scenery motion. No scene starts a timer, lights up the watch
+or sends a frame to the phone. The existing preference packet can carry the
+same six weather bytes to apply a scene change immediately. The next normal
+minute sync refreshes the data. A scene change preserves the current pose timer.
+
+Trees, mountain ridges, blossoms, summer foliage and autumn leaves change with
+the month. The pet is drawn last with an outline. Its horizontal bounds also
+reserve space around the body when placing rain, snow, birds and drifting
+particles. A lightning bolt pulses only at its tip.
 
 ## Preferences on all platforms
 
@@ -154,7 +198,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.0 keeps the watchface UUID and settings key from versions 2 to 4.3. **Storico batteria**
+Beeplet 5.1 keeps the watchface UUID and settings key from versions 2 to 5.0. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -201,6 +245,8 @@ pebble build
 cd ..
 node --test test/companion.test.cjs test/plugin.test.cjs test/care.test.cjs
 PBW_PATH=TamaTime/build/TamaTime.pbw CARE_PBW_PATH=TamaCare/build/TamaCare.pbw node --test test/*.test.cjs
+cc -std=c99 -Wall -Wextra -Werror -pedantic test/landscape_test.c -o /tmp/beeplet-landscape
+/tmp/beeplet-landscape
 cc -std=c99 -Wall -Wextra -Werror test/dial_layout_test.c -o /tmp/beeplet-layout
 /tmp/beeplet-layout
 cc -std=c99 -Wall -Wextra -Werror test/indicators_test.c -o /tmp/beeplet-indicators

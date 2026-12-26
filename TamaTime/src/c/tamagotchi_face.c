@@ -33,6 +33,8 @@ static DialPrefs s_prefs;
 static bool s_seconds_requested;
 #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
 #define HAS_STUDIO
+#include "world_motion.h"
+static WorldMotion s_world;
 static BitmapLayer *s_background_layer;
 static GBitmap *s_bitmap_bg;
 static bool s_phone_connected;
@@ -174,6 +176,12 @@ static void advance(void *data) {
   s_step_timer = NULL;
   if (!s_motion.count || s_stale || !s_focused || s_mode == STILL) return;
   if (glancing() && (!s_glance_ms || s_low)) return;
+#ifdef HAS_STUDIO
+  // Background activity follows actual pet playback, never clock seconds.
+  world_advance(&s_world,s_studio==2 && !s_detail_timer,
+      (s_detail[0] && (s_detail[5]&0xE9)) || (s_motion.flags&MOTION_PAUSED),
+      s_power.charge_percent,s_power.is_charging || s_power.is_plugged);
+#endif
   if (s_draws < UINT16_MAX) ++s_draws;
   if (++s_index >= s_motion.count) s_index = 0;
   schedule_step();
@@ -192,6 +200,9 @@ static void schedule_step(void) {
     }
     s_glance_ms -= hold;
   }
+#ifdef HAS_STUDIO
+  s_world.hold_ms=hold;
+#endif
   s_step_timer = app_timer_register(hold, advance, NULL);
 }
 
@@ -330,21 +341,28 @@ static void mark_received(bool attention, uint8_t flags) {
   update_listening();
 }
 
+#ifdef HAS_STUDIO
+static void accept_sky(DictionaryIterator *iter) {
+  Tuple *weather = dict_find(iter, MESSAGE_KEY_WeatherData);
+  if (weather && weather->type == TUPLE_BYTE_ARRAY && weather->length == sizeof(s_weather)) {
+    memcpy(s_weather, weather->value->data, sizeof(s_weather));
+    s_sky_at = time(NULL);
+  }
+}
+#endif
+
 static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator *iter) {
   bool moving = s_motion.count && !s_stale;
   uint8_t profile = s_motion.profile, stage = s_motion.stage;
   if (!motion_parse(&s_motion, bytes, len)) return;
 #ifdef HAS_STUDIO
   Tuple *detail = dict_find(iter, MESSAGE_KEY_ContextData);
-  Tuple *weather = dict_find(iter, MESSAGE_KEY_WeatherData);
   memset(s_detail, 0, sizeof(s_detail));
   if (detail && detail->type == TUPLE_BYTE_ARRAY && detail->length == sizeof(s_detail) &&
       detail->value->uint8 == 1) memcpy(s_detail, detail->value->data, sizeof(s_detail));
   memset(s_weather, 0, sizeof(s_weather));
-  if (weather && weather->type == TUPLE_BYTE_ARRAY && weather->length == sizeof(s_weather)) {
-    memcpy(s_weather, weather->value->data, sizeof(s_weather));
-    s_sky_at = time(NULL);
-  }
+  s_sky_at = 0;
+  accept_sky(iter);
   if (!s_detail[0] || (s_detail[5] & 0xE8)) cancel_timer(&s_detail_timer);
   bool alive = s_detail[0] && !(s_detail[5] & 0xE8) && !(s_motion.flags & (MOTION_STALE | MOTION_PAUSED));
   if (s_was_alive && alive && profile == s_motion.profile && stage != s_motion.stage &&
@@ -369,6 +387,7 @@ static void save_flag(int key, bool value) {
 }
 
 static void configure(DictionaryIterator *iter, bool configured) {
+  uint8_t previous_mode=s_mode;
   Tuple *seconds = dict_find(iter, MESSAGE_KEY_UseSeconds);
   Tuple *swap = dict_find(iter, MESSAGE_KEY_SwapScreens);
   Tuple *mode = dict_find(iter, MESSAGE_KEY_MotionMode);
@@ -396,6 +415,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
     }
   }
   refresh_background();
+  if (configured && s_studio==2) accept_sky(iter);
 #endif
   if (mode && mode->length && mode->value->uint8 <= AUTO &&
       s_mode != supported_mode(mode->value->uint8)) {
@@ -413,6 +433,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_detail[0] = 0;
     s_was_alive = false;
     s_celebrate = 0;
+    s_world=(WorldMotion){0};
     s_sky_at = 0;
     cancel_timer(&s_detail_timer);
 #endif
@@ -431,7 +452,8 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_stale = configured;
   }
   s_time_on_big_screen = !configured || !s_swap;
-  if (s_motion.count) {
+  // A scene or colour change must not restart a pose or shorten a glance.
+  if (s_motion.count && previous_mode!=s_mode) {
     if (s_mode == STILL) s_index = 0;
     schedule_step();
   }

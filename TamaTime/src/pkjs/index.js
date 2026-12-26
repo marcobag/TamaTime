@@ -15,6 +15,7 @@ var lastRequest = 0;
 var sending = null;
 var pendingImage = null;
 var pendingOptions = false;
+var pendingSky = false;
 var clearPrevious = false;
 var revision = 0;
 var lastLCD = null;
@@ -53,6 +54,35 @@ function dialWord(settings) {
   return word >>> 0;
 }
 
+// Pebble's standard codes stop at 8. Some providers also supply a more
+// specific condition. Only match explicit current conditions, never a
+// forecast, a humidity threshold, or heavy rain alone.
+function conditionCode(p) {
+  function label(shape) {
+    var s = shape && shape.text;
+    return typeof s === 'string' && s.length <= 96 ?
+      s.toLowerCase().trim().replace(/[\s_-]+/g,' ') : '';
+  }
+  var code = p.condition_code || {}, condition = p.condition || {};
+  var names = [label(code.shortText), label(code.longText),
+               label(condition.longText), label(condition.shortText)];
+  var codes = ['unknown','sun','partly cloudy','cloudy','light rain','heavy rain',
+               'light snow','heavy snow','rain and snow'];
+  var basic = 0;
+  for (var i = 0; i < names.length; ++i) {
+    var s = names[i];
+    if (!s) continue;
+    if (/^(?:(?:light|heavy|severe|scattered|isolated|local) )?(?:thunderstorms?|thunder storms?|t ?storms?|thunder)(?: (?:and|with) (?:light |heavy )?(?:rain|showers|hail))?$/.test(s) ||
+        /^(?:light |heavy )?(?:rain|showers) (?:and|with) (?:thunderstorms?|thunder|lightning)$/.test(s) ||
+        /^(?:(?:pioggia|rovesci) (?:e|con) )?temporal[ei](?: (?:fort[ei]|spars[io]|isolat[io]|local[ei]|con (?:pioggia|grandine|fulmini)))?$/.test(s) ||
+        /^(?:rovesci temporaleschi|pioggia temporalesca)$/.test(s)) return 9;
+    if (/^(?:(?:dense|freezing|thick|light|patchy) )?(?:fog|foggy)$/.test(s) ||
+        /^(?:nebbia(?: (?:fitta|densa|gelata|a banchi))?|banchi di nebbia|nebbios[oa])$/.test(s)) return 10;
+    if (!basic && i < 2) basic = Math.max(0, codes.indexOf(s));
+  }
+  return basic;
+}
+
 // Weather stays on the phone and watch. Reuse the first Pebble weather
 // location. No GPS polling, web keys, independent timers or radio updates.
 function subscribeSky() {
@@ -69,15 +99,13 @@ function subscribeSky() {
   try {
     skySource = Pebble.subscribeToSource({
       category: 'weather', item: 'location', limit: 1,
-      properties: ['condition_code','sunrise','sunset'],
+      properties: ['condition_code','condition','sunrise','sunset'],
       onData: function (event) {
         if (version !== skyVersion) return;
         sky = null;
         var source = event && event.instances && event.instances[0];
         if (!source || !source.properties) return;
-        var p = source.properties, c = p.condition_code;
-        var codes = ['unknown','sun','partly_cloudy','cloudy','light_rain','heavy_rain',
-                     'light_snow','heavy_snow','rain_and_snow'];
+        var p = source.properties;
         function minute(prop) {
           var sec = prop && prop.timestamp && prop.timestamp.value;
           if (!Number.isFinite(sec) || Math.abs(Date.now()/1000 - sec) > 86400) return 65535;
@@ -85,21 +113,29 @@ function subscribeSky() {
           return 60*d.getHours() + d.getMinutes();
         }
         var rise = minute(p.sunrise), set = minute(p.sunset);
-        var code = codes.indexOf(c && c.shortText && c.shortText.text);
-        var expires = Date.now() + 2 * 3600000;
-        if (event.validUntilMs > 0) expires = Math.min(expires, event.validUntilMs);
-        sky = { until: expires, bytes: [Math.max(0, code), rise & 255, rise >> 8, set & 255, set >> 8] };
+        var now = Date.now(), expires = now + 2 * 3600000;
+        if (Number.isFinite(event.validUntilMs) && event.validUntilMs > 0) expires = Math.min(expires, event.validUntilMs);
+        sky = { at: now, until: expires, code: conditionCode(p), rise: rise, set: set };
       },
       onError: function () { if (version === skyVersion) sky = null; }
     });
   } catch (e) { skySource = sky = null; }
 }
 
-function weatherBytes() {
+function currentSky() {
+  var now = Date.now();
+  return sky && now >= sky.at && now < sky.until ? sky : {code:0, rise:65535, set:65535};
+}
+
+function moonPhase() {
   // Eight approximate phases from the January 2000 reference new moon.
   var cycles = (Date.now() - 947182440000) / 2551442844;
-  var phase = Math.round((cycles - Math.floor(cycles)) * 8) % 8;
-  return (sky && sky.until > Date.now() ? sky.bytes : [0,255,255,255,255]).concat(phase);
+  return Math.round((cycles - Math.floor(cycles)) * 8) % 8;
+}
+
+function weatherBytes() {
+  var data = currentSky();
+  return [options.Scene || data.code, data.rise & 255, data.rise >> 8, data.set & 255, data.set >> 8, moonPhase()];
 }
 
 // Standalone Clay callback. Re-enter the private ID when the destination changes.
@@ -156,6 +192,7 @@ function clean(input) {
     UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
     Style: input.Style === 2 ? 2 : input.Style === 0 || (input.Style === undefined && input.Studio === false) ? 0 : 1,
     SecondLook: input.SecondLook !== false, Weather: input.Weather === true,
+    Scene: Number.isInteger(input.Scene) && input.Scene >= 0 && input.Scene <= 10 ? input.Scene : 0,
     ConnectionEpoch: Number.isSafeInteger(input.ConnectionEpoch) && input.ConnectionEpoch>0 ? input.ConnectionEpoch : 0,
     Dashboard: input.Dashboard === true,
     PowerHistory: input.PowerHistory === undefined || input.PowerHistory === true
@@ -191,9 +228,13 @@ function flush() {
       MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens,
       Studio: options.Style | (options.SecondLook ? 0 : 4), DialPrefs: dialWord(options)
     };
+    if (pendingSky) payload.WeatherData = weatherBytes();
   } else {
     payload = pendingImage;
     pendingImage = null;
+    // Sample at send time. An image queued behind a preference update
+    // cannot undo the selected scene or revive disabled weather.
+    if (payload.MotionData && options.Style === 2 && modernDial(platform())) payload.WeatherData = weatherBytes();
   }
 
   var transaction = sending = { at: now };
@@ -218,7 +259,7 @@ function flush() {
           return;
         }
         if (key === 'clear') clearPrevious = false;
-        if (key === 'settings') pendingOptions = false;
+        if (key === 'settings') pendingOptions = pendingSky = false;
       }
       sending = null;
       flush();
@@ -246,8 +287,7 @@ function screenMessage(data) {
     previewPet = value.ContextData && !(value.ContextData[5] & 0xE8) &&
       !(data.motion[1]&6) && value.ContextData[1]<=4 && value.ContextData[2]<=4 ?
       { at: Date.now(), food: value.ContextData[1], joy: value.ContextData[2],
-        need: value.ContextData[6], call: !!(data.motion[1]&1) } : null;
-    if (options.Style === 2 && modernDial(platform())) value.WeatherData = weatherBytes();
+        asleep: !!(value.ContextData[5]&1), need: value.ContextData[6], call: !!(data.motion[1]&1) } : null;
     return value;
   }
   // Older Beeplet versions return the full state. Only forward display
@@ -379,6 +419,8 @@ Pebble.addEventListener('webviewclosed', function (event) {
     var id = fields.PebbleID.value.trim();
     if (!id && url === options.APIServerUrl) id = options.PebbleID;
     var modern = modernDial(platform());
+    var scene = modern && fields.Scene ? fields.Scene.value : options.Scene;
+    if (typeof scene === 'string' && /^(?:[0-9]|10)$/.test(scene)) scene = +scene;
     var updated = dialSettings(options, true);
     configuration.dialFields(modern).forEach(function (field) {
       var item = fields[field.key];
@@ -395,6 +437,7 @@ Pebble.addEventListener('webviewclosed', function (event) {
       Style: modern && fields.Style ? +fields.Style.value : modern && fields.Studio ? +fields.Studio.value : options.Style,
       SecondLook: modern && fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
       Weather: modern && fields.Weather ? fields.Weather.value === true : options.Weather,
+      Scene: scene,
       Dashboard: fields.Dashboard ? fields.Dashboard.value === true : options.Dashboard,
       PowerHistory: fields.PowerHistory ? fields.PowerHistory.value === true : options.PowerHistory
     }));
@@ -437,6 +480,10 @@ function applySettings(next) {
     options=next;
     return;
   }
+  // A scene change rides the existing preferences packet. Provider
+  // callbacks alone never send a packet or cause a server fetch.
+  pendingSky = !!next.APIServerUrl && next.Style === 2 && modernDial(platform()) &&
+    (pendingSky || options.Style !== 2 || options.Scene !== next.Scene || options.Weather !== next.Weather);
   revision++;
   options = next;
   subscribeSky();
@@ -451,8 +498,11 @@ Pebble.addEventListener('configmessage', function (e) {
   var m = e.data || {}, next, id, url, sharing=options.Dashboard;
   var model = platform(), modern = modernDial(model);
   if (m.type === 'load') {
+    var weather = currentSky();
     e.respond(Object.assign(dialSettings(options, modern), modern ? {
-      Style: options.Style, SecondLook: options.SecondLook, Weather: options.Weather
+      Style: options.Style, SecondLook: options.SecondLook, Weather: options.Weather,
+      Scene: options.Scene, WeatherCode: options.Scene || weather.code, DetectedWeather: weather.code,
+      Sunrise: weather.rise, Sunset: weather.set, MoonPhase: moonPhase()
     } : {}, {
       APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID, Dashboard: options.Dashboard,
       MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
@@ -474,7 +524,7 @@ Pebble.addEventListener('configmessage', function (e) {
       // explicit allowlist to keep omitted options and credentials intact.
       var changes = Object.assign({}, options);
       var keys = ['MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory', 'Dashboard'];
-      if (modern) keys.push('Style', 'SecondLook', 'Weather');
+      if (modern) keys.push('Style', 'SecondLook', 'Weather', 'Scene');
       configuration.dialFields(modern).forEach(function (field) { keys.push(field.key); });
       keys.forEach(function (key) {
         if (Object.prototype.hasOwnProperty.call(m, key)) changes[key] = m[key];

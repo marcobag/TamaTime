@@ -66,7 +66,12 @@ static void continuous(void) {
   assert(sent_word == 0x60067250u && sent_draws == 121 && !s_draws);
   receive(0, true);
   assert(pet_lcd()[0][1]);
-  elapse(500);
+  // Preferences (including a manual sky) can arrive between two LCD poses.
+  // The remaining time of the current pose and the minute cadence must survive.
+  elapse(400);
+  settings_message(true, ALWAYS);
+  assert(pet_lcd()[0][1] && sends == 1);
+  elapse(100);
   assert(pet_lcd()[0][2] && sends == 1);
   focus_changed(false);
   elapse(1500);
