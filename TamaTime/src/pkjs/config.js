@@ -81,6 +81,9 @@ module.exports = function (settings, modern, light) {
       type: 'section',
       items: [
         { type: 'heading', defaultValue: 'Collegamento a Beeplet' },
+        { type: 'toggle', messageKey:'Dashboard', label:'Condividi con Dashboard',
+          defaultValue:settings.Dashboard,
+          description:'Permette a Dashboard e alle app compatibili di leggere nome e bisogni. Beeplet Care funziona anche con questa opzione spenta.' },
         {
           type: 'toggle', messageKey: 'PowerHistory', label: 'Storico batteria',
           defaultValue: settings.PowerHistory,
@@ -89,7 +92,7 @@ module.exports = function (settings, modern, light) {
         {
           type: 'input', messageKey: 'APIServerUrl', label: 'Indirizzo del quadrante',
           defaultValue: settings.APIServerUrl,
-          description: 'Copia l’indirizzo del server da TE4P e sostituisci /pebble con /watchface. Lascia vuoto per scollegare il quadrante.',
+          description: 'Copia l’indirizzo del server da TE4P e sostituisci /pebble con /watchface. Il collegamento vale anche per Beeplet Care. Lascia vuoto per scollegare entrambi.',
           attributes: {
             type: 'url', placeholder: 'https://esempio.it/tama-link/watchface',
             pattern: 'https?://.+/watchface/?', title: 'Usa un indirizzo che termini con /watchface',

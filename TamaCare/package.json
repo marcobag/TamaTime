@@ -1,30 +1,62 @@
 {
     "name": "beeplet-care",
     "author": "marcobag",
-    "version": "4.2.0",
-    "dependencies": {
-        "@rebble/clay": "^1.0.8"
-    },
-    "keywords": ["pebble", "pet", "companion"],
+    "version": "5.0.0",
+    "keywords": [
+        "pebble",
+        "pet",
+        "companion"
+    ],
     "pebble": {
         "displayName": "Beeplet Care",
         "enableMultiJS": true,
         "messageKeys": [
-            "Action", "Ticket", "Phase", "Mask", "PetName", "Food", "Mood",
-            "Status", "Work", "APIServerUrl", "PebbleID", "Recent"
+            "Action",
+            "Ticket",
+            "Phase",
+            "Mask",
+            "PetName",
+            "Food",
+            "Mood",
+            "Status",
+            "Work",
+            "APIServerUrl",
+            "PebbleID",
+            "Recent"
         ],
         "projectType": "native",
         "manifestVersion": 2,
-        "resources": { "media": [] },
+        "resources": {
+            "media": []
+        },
         "sdkVersion": "3",
-        "targetPlatforms": ["emery", "gabbro", "flint"],
+        "targetPlatforms": [
+            "emery",
+            "gabbro",
+            "flint"
+        ],
         "uuid": "7bcd74b2-2084-4024-a3ee-1ecf3a877ca8",
-        "watchapp": { "watchface": false },
-        "capabilities": ["configurable"],
-        "usesPermissions": [{
-            "name": "LaunchApps",
-            "reason": "Apre il gioco TE4P sul Pebble solo dopo la tua conferma.",
-            "required": false
-        }]
+        "watchapp": {
+            "watchface": false
+        },
+        "usesPermissions": [
+            {
+                "name": "PetCare",
+                "plugin": "6a5604e6-3c50-4762-a960-8f4af9c508fb",
+                "reason": "Legge i bisogni da Beeplet e richiede le cure che confermi sull’orologio.",
+                "required": true
+            },
+            {
+                "name": "InvokeAction",
+                "plugin": "6a5604e6-3c50-4762-a960-8f4af9c508fb",
+                "reason": "Usa il collegamento del quadrante Beeplet per aggiornare lo stato e inviare la cura confermata.",
+                "required": true
+            },
+            {
+                "name": "LaunchApps",
+                "reason": "Apre il gioco TE4P sul Pebble solo dopo la tua conferma.",
+                "required": false
+            }
+        ]
     }
 }

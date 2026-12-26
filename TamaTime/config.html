@@ -200,6 +200,9 @@
   </div>
   <h2>Dati e privacy</h2>
   <section>
+    <label class="row"><span>Condividi con Dashboard<small>Consente a Dashboard e alle altre app compatibili di leggere nome e bisogni. Beeplet Care funziona anche con questa opzione spenta.</small></span>
+      <input type="checkbox" role="switch" id="Dashboard">
+    </label>
     <label class="row"><span>Storico batteria<small>A ogni sincronizzazione Beeplet riceve carica, modello, impostazioni e attività del quadrante. Lo storico dura 7 giorni, anche se nascondi la batteria sul polso.</small></span>
       <input type="checkbox" role="switch" id="PowerHistory">
     </label>
@@ -207,6 +210,7 @@
 </fieldset>
 <details id="connection">
   <summary>Collegamento a Beeplet</summary>
+  <p id="oneLink">Collega il quadrante una volta. Beeplet Care usa questo collegamento dopo la tua autorizzazione.</p>
   <form id="form" autocomplete="off">
     <fieldset id="access" disabled>
       <label>Indirizzo del quadrante
@@ -229,7 +233,17 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const send = message => Pebble.sendMessage('pkjs', message);
-const flags = ['SwapScreens','UseSeconds','SecondLook','PowerHistory','Weather'];
+async function saveToPhone(message) {
+  const result = await send(message);
+  if (result.refresh) {
+    // Let Dashboard discard any previously published tile. The dial does
+    // not wait for a plugin or lose settings if that bridge is unavailable.
+    try { Promise.resolve(Pebble.sendMessage('plugin',{type:'refresh'})).catch(() => {}); }
+    catch (e) { /* Tiles also expire. */ }
+  }
+  return result;
+}
+const flags = ['Dashboard','SwapScreens','UseSeconds','SecondLook','PowerHistory','Weather'];
 const dialFields = ['BatteryView','DateView','ClockFormat','Accent','InfoView','DateLanguage','DisconnectView'];
 const dialSwitches = ['LeadingZero','PetVibration','DisconnectVibe','HourlyVibe','QuietIcon','LowPower'];
 const appearance = {
@@ -304,7 +318,7 @@ async function save() {
   while (pending) {
     const next = pending;
     pending = null;
-    try { ok = (await send(next)).ok; } catch (e) { ok = false; }
+    try { ok = (await saveToPhone(next)).ok; } catch (e) { ok = false; }
   }
   writing = false;
   $('submit').disabled = false;
@@ -318,7 +332,7 @@ function editConnection() {
   $('key').disabled = !url;
   $('key').placeholder = keep ? 'ID salvato' : 'Incolla x-pebble-id';
   $('idHint').textContent = keep ? 'Lascia vuoto per mantenere l’ID salvato.' : 'Usa lo stesso x-pebble-id configurato in TE4P.';
-  $('submit').textContent = !url && savedID ? 'Scollega il quadrante' : 'Salva collegamento';
+  $('submit').textContent = !url && savedID ? 'Scollega Beeplet' : 'Salva collegamento';
   $('linkStatus').textContent = '';
 }
 
@@ -341,13 +355,14 @@ $('form').onsubmit = async event => {
   status.textContent = 'Salvataggio…';
   status.className = '';
   try {
-    const result = await send({type:'connect', APIServerUrl:url, PebbleID:url ? $('key').value.trim() : ''});
+    const result = await saveToPhone({type:'connect', APIServerUrl:url, PebbleID:url ? $('key').value.trim() : ''});
     if (!result.ok) throw new Error();
     if (url !== savedURL || $('key').value) lcd = samplePower = samplePet = null;
     connection(url, result.hasId);
+    $('Dashboard').checked = result.Dashboard === true;
     beforeReset = null;
     updateControls(values());
-    status.textContent = result.hasId ? 'Collegamento salvato.' : 'Quadrante scollegato.';
+    status.textContent = result.hasId ? 'Collegamento salvato anche per Beeplet Care.' : 'Beeplet e Care scollegati.';
   } catch (e) {
     status.className = 'error';
     status.textContent = 'Controlla indirizzo e ID, poi riprova.';
@@ -614,7 +629,24 @@ function preview(look) {
   if (tail) text((seconds?(h12?'':':')+two(date.getSeconds()):'')+(h12?(seconds?' ':'')+half:''),cx+74,foot,'white',13,'right');
 }
 
-Pebble.addEventListener('ready', e => { if (e.target === 'pkjs') load(); });
+// The mobile app can also open this page with only the plugin running.
+let dialReady = false;
+Pebble.addEventListener('ready', async e => {
+  if (e.target === 'pkjs') {
+    if (dialReady) return;
+    dialReady = true;
+    document.querySelector('figure canvas').hidden = $('caption').hidden = $('jump').hidden = false;
+    $('connection').hidden = false;
+    load();
+  } else if (e.target === 'plugin' && !dialReady) {
+    $('look').hidden = $('connection').hidden = $('face').hidden = $('caption').hidden = $('jump').hidden = true;
+    feedback('Attiva il quadrante Beeplet e riapri le impostazioni per modificarle.');
+    try {
+      const current = await Pebble.sendMessage('plugin',{type:'status'});
+      if (!dialReady && current.connected) feedback('Beeplet è collegato. Per le modifiche, attiva il quadrante e riapri questa pagina.');
+    } catch (e) { /* The guidance above still applies. */ }
+  }
+});
 </script>
 </body>
 </html>

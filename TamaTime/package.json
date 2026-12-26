@@ -105,7 +105,7 @@
                         "tama.example"
                     ]
                 },
-                "reason": "Sincronizza il quadrante e, se attivo, lo storico batteria con Beeplet.",
+                "reason": "Sincronizza il pet con Beeplet e invia le cure confermate. Lo storico della batteria è facoltativo.",
                 "required": true
             },
             {
@@ -113,7 +113,155 @@
                 "reason": "Usa il meteo di Pebble per cielo, alba e tramonto in Living World.",
                 "required": false
             }
-        ]
+        ],
+        "plugin": {
+            "description": "Mostra il pet su Dashboard se lo abiliti. Beeplet Care usa questo collegamento per le cure che confermi.",
+            "script": "plugin.js",
+            "sources": [
+                {
+                    "category": "tama",
+                    "items": [
+                        "pet"
+                    ],
+                    "supportsMultiple": false,
+                    "suggestedRefreshIntervalSec": 60,
+                    "properties": {
+                        "name": [
+                            "shortText",
+                            "longText"
+                        ],
+                        "stato": [
+                            "shortText",
+                            "longText"
+                        ],
+                        "sazieta": [
+                            "shortText",
+                            "longText",
+                            "numericValue"
+                        ],
+                        "felicita": [
+                            "shortText",
+                            "longText",
+                            "numericValue"
+                        ],
+                        "scheda": [
+                            "shortText",
+                            "longText"
+                        ],
+                        "eta": [
+                            "shortText",
+                            "longText",
+                            "numericValue"
+                        ],
+                        "peso": [
+                            "shortText",
+                            "longText",
+                            "numericValue"
+                        ],
+                        "salute": [
+                            "shortText",
+                            "longText"
+                        ],
+                        "sonno": [
+                            "shortText",
+                            "longText",
+                            "boolean"
+                        ],
+                        "risveglio": [
+                            "shortText",
+                            "longText"
+                        ],
+                        "evoluzione": [
+                            "shortText",
+                            "longText",
+                            "numericValue"
+                        ],
+                        "sitter": [
+                            "shortText",
+                            "longText",
+                            "boolean"
+                        ],
+                        "fine_sitter": [
+                            "timestamp"
+                        ],
+                        "bisogno": [
+                            "shortText",
+                            "longText"
+                        ],
+                        "profilo": [
+                            "shortText",
+                            "longText"
+                        ]
+                    }
+                }
+            ],
+            "definesPermissions": [
+                {
+                    "name": "PetCare",
+                    "kind": "write",
+                    "label": "Leggere i bisogni e inviare cure al tuo pet"
+                }
+            ],
+            "actions": [
+                {
+                    "name": "care_status",
+                    "description": "Legge il menu e gli esiti di Beeplet Care.",
+                    "callerPermissions": [
+                        "PetCare"
+                    ],
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "ticket": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                {
+                    "name": "care_apply",
+                    "description": "Invia una cura confermata dal menu Beeplet Care.",
+                    "callerPermissions": [
+                        "PetCare"
+                    ],
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "sentAt": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 15
+                            },
+                            "ticket": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                            },
+                            "action": {
+                                "type": "string",
+                                "enum": [
+                                    "meal",
+                                    "game",
+                                    "clean",
+                                    "medicine",
+                                    "sitter"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                            "action",
+                            "sentAt",
+                            "ticket"
+                        ]
+                    },
+                    "requiresConfirmation": true
+                }
+            ]
+        }
     },
-    "version": "4.3.0"
+    "version": "5.0.0"
 }

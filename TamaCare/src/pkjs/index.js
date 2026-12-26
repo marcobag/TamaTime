@@ -1,51 +1,18 @@
 'use strict';
 
-var Clay = require('@rebble/clay');
-var configuration = require('./config');
 var keys = require('message_keys');
-var SETTINGS = 'TAMACARE_LINK';
-var options = loadOptions();
-var clay = new Clay(configuration(options), validateForm, { autoHandleEvents: false });
+var BEEPLET = '6a5604e6-3c50-4762-a960-8f4af9c508fb';
 var actions = ['', 'meal', 'game', 'clean', 'medicine', 'sitter'];
-var revision, offered = 0, expiry, ticket = Math.floor(Date.now() % 60000), serial = 0, active, poll, task, sending, pending;
+var offer, offered = 0, expiry, ticket = Math.floor(Date.now() % 60000), serial = 0, active, poll, task, sending, pending;
 var READY = 1, SETUP = 2, OFFLINE = 3, WORKING = 4, DONE = 5, LOST = 6, FAILED = 7,
-    DENIED = 8, LAUNCH_ERROR = 9, LAUNCHED = 10, UNKNOWN = 11;
+    DENIED = 8, LAUNCH_ERROR = 9, LAUNCHED = 10, UNKNOWN = 11, NEED_BEEPLET = 12, NEED_PERMISSION = 13;
 var WATCH_STATE = '00000000-0000-0000-0001-000000000007';
 var TE4P = 'ea6c2440-8359-41db-b6cf-064522429ce1';
+// Let Pebble expire each invocation before the local watchdog releases the UI.
+var ACTION_TIMEOUT_MS = 9000, WATCHDOG_MS = 10000;
 
-// Do not put an existing credential in Clay's HTML or reuse it on a new origin.
-function validateForm() {
-  var page = this;
-  page.on(page.EVENTS.AFTER_BUILD, function () {
-    var url = page.getItemByMessageKey('APIServerUrl').$manipulatorTarget[0];
-    var id = page.getItemByMessageKey('PebbleID').$manipulatorTarget[0];
-    var previous = url.value;
-    function validate() {
-      var target = url.value.trim().replace(/\/+$/, '');
-      id.setCustomValidity(target && previous !== target && !id.value.trim()
-        ? 'Incolla x-pebble-id dalle impostazioni di TE4P.' : '');
-    }
-    url.addEventListener('input', validate);
-    id.addEventListener('input', validate);
-    validate();
-  });
-}
-
-function clean(url, id) {
-  if (typeof url !== 'string' || typeof id !== 'string' ||
-      !/^https?:\/\/(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:.]+\])(?::\d{1,5})?(?:\/[a-zA-Z0-9_~-]+)*\/watchface$/.test(url) ||
-      /\/pebble\//i.test(url) || url.length > 512 || !/^[\x21-\x7e]{1,512}$/.test(id)) {
-    return {APIServerUrl: '', PebbleID: ''};
-  }
-  return {APIServerUrl: url, PebbleID: id};
-}
-
-function loadOptions() {
-  try {
-    var data = JSON.parse(localStorage.getItem(SETTINGS));
-    return clean(data.APIServerUrl, data.PebbleID);
-  } catch (e) { return clean(); }
-}
+// Care 4.x had its own settings. Never read or fall back to those credentials.
+try { localStorage.removeItem('TAMACARE_LINK'); } catch (e) { /* Storage may be disabled. */ }
 
 // Coalesce status packets. A Bluetooth retry never repeats an HTTP operation.
 function flush() {
@@ -81,10 +48,9 @@ function clearTask() {
   serial++;
   if (poll) clearTimeout(poll);
   poll = null;
-  var previous = active;
-  active = task = revision = null;
+  if (active) clearTimeout(active.timeout);
+  active = task = offer = null;
   offered = 0;
-  if (previous && previous.abort) previous.abort();
 }
 
 function stop(phase, payload) {
@@ -109,10 +75,10 @@ function status(d) {
   return 0;
 }
 
-function valid(d) {
+function valid(d, menu) {
   return d && typeof d === 'object' && Array.isArray(d.available) &&
     (d.active === null || typeof d.active === 'string' && d.active.length <= 16) &&
-    (d.revision === null || typeof d.revision === 'string' && /^[a-f0-9]{32}$/.test(d.revision));
+    (!menu || d.ticket === null || typeof d.ticket === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(d.ticket));
 }
 
 // Opening the full game can take the server away from another player.
@@ -123,13 +89,13 @@ function canOpen(state) {
 
 function show(d) {
   var state = status(d), mask = 0;
-  if (d.revision && !d.active && (!state || state >= 7)) {
+  if (d.ticket && !d.active && (!state || state >= 7)) {
     for (var i = 1; i < actions.length; i++) {
       if (d.available.indexOf(actions[i]) !== -1) mask |= 1 << (i - 1);
     }
   }
   clearTask();
-  revision = mask ? d.revision : null;
+  offer = mask ? d.ticket : null;
   if (canOpen(state)) mask |= 32;
   offered = mask;
   expiry = Date.now() + 70000;
@@ -159,39 +125,55 @@ function waitForResult(d) {
   report(WORKING, { Work: task.action });
   poll = setTimeout(function () {
     poll = null;
-    if (version === serial && task) fetchQuick(null);
+    if (version === serial && task) fetchQuick(false);
   }, delay);
 }
 
-function fetchQuick(command) {
-  if (!options.APIServerUrl) return stop(SETUP);
-  var xhr = new XMLHttpRequest();
-  active = xhr;
-  function failed() {
-    if (active === xhr) stop(task && task.action === 6 ? LAUNCH_ERROR : task ? UNKNOWN : OFFLINE);
+// Use the plugin embedded in the watchface. The opaque offer is kept on the
+// phone. The watch only sees a small, independent per-menu UI stamp.
+function fetchQuick(apply) {
+  var isCare = task && task.action !== 6;
+  var args = isCare ? {ticket: task.ticket} : {};
+  if (apply) {
+    args.action = actions[task.action];
+    args.sentAt = String(Date.now());
   }
-  xhr.onerror = xhr.onabort = xhr.ontimeout = failed;
-  xhr.onload = function () {
-    if (active !== xhr) return;
-    if (xhr.status !== 200) return failed();
+  if (typeof Pebble.invokeAction !== 'function') return stop(NEED_BEEPLET);
+  var call = active = {at: Date.now()};
+
+  function fail(code) {
+    if (active !== call) return;
+    // Once a command has been accepted even a lost read leaves its
+    // outcome unknown. A timeout never sends another command.
+    if (isCare && !apply) return stop(UNKNOWN);
+    if (code === 'PERMISSION_DENIED') return stop(NEED_PERMISSION);
+    if (code === 'AUTH_REQUIRED') return stop(SETUP);
+    if (code === 'PLUGIN_UNAVAILABLE') return stop(NEED_BEEPLET);
+    if (code === 'INVALID_ARGS') return stop(DENIED);
+    stop(isCare ? UNKNOWN : task ? LAUNCH_ERROR : OFFLINE);
+  }
+
+  function result(reply) {
+    if (active !== call) return;
+    if (Date.now() - call.at >= WATCHDOG_MS || Date.now() < call.at) return fail();
+    if (!reply || reply.ok !== true) return fail(reply && reply.code);
     var d;
-    try { d = JSON.parse(xhr.responseText); } catch (e) { return failed(); }
-    if (!valid(d)) return failed();
+    try { d = JSON.parse(reply.text); } catch (e) { return fail(); }
+    if (!valid(d, !task)) return fail();
+    clearTimeout(call.timeout);
     active = null;
     if (!task) return show(d);
     if (task.action === 6) return canOpen(status(d)) ? launchGame() : stop(DENIED);
-    if (command && d.accepted !== true) return stop(d.accepted === false ? DENIED : UNKNOWN);
+    if (apply && d.accepted !== true) return stop(d.accepted === false ? DENIED : UNKNOWN);
     waitForResult(d);
-  };
+  }
+
+  call.timeout = setTimeout(function () { fail(); }, WATCHDOG_MS);
   try {
-    xhr.open(command ? 'POST' : 'GET', options.APIServerUrl + '/quick', true);
-    xhr.timeout = 6000;
-    xhr.setRequestHeader('x-pebble-id', options.PebbleID);
-    if (command) {
-      xhr.setRequestHeader('Content-Type', 'application/json');
-      xhr.send(JSON.stringify(command));
-    } else xhr.send();
-  } catch (e) { failed(); }
+    Pebble.invokeAction({plugin: BEEPLET, action: apply ? 'care_apply' : 'care_status',
+      args: args, timeoutMs: ACTION_TIMEOUT_MS})
+      .then(result, function (e) { fail(e && e.code); });
+  } catch (e) { fail(e && e.code); }
 }
 
 // The built-in Watch State plugin is addressed explicitly. Never dispatch
@@ -202,55 +184,31 @@ function launchGame() {
     if (version === serial) stop(ok ? LAUNCHED : LAUNCH_ERROR);
   }
   if (typeof Pebble.invokeAction !== 'function') return finished(false);
-  poll = setTimeout(function () { finished(false); }, 10000);
+  poll = setTimeout(function () { finished(false); }, WATCHDOG_MS);
   try {
-    Pebble.invokeAction({plugin: WATCH_STATE, action: 'launch_app', args: {uuid: TE4P}})
+    Pebble.invokeAction({plugin: WATCH_STATE, action: 'launch_app', args: {uuid: TE4P},
+      timeoutMs: ACTION_TIMEOUT_MS})
       .then(function (r) { finished(!!r && r.ok === true); }, function () { finished(false); });
   } catch (e) { finished(false); }
 }
 
-Pebble.addEventListener('ready', function () { if (!active && !task) fetchQuick(null); });
+Pebble.addEventListener('ready', function () { if (!active && !task) fetchQuick(false); });
 Pebble.addEventListener('appmessage', function (event) {
   var p = event && event.payload;
   if (!p || typeof p !== 'object' || active || task) return;
   var action = 'Action' in p ? p.Action : p[keys.Action];
   var stamp = 'Ticket' in p ? p.Ticket : p[keys.Ticket];
-  if (action === 0) return fetchQuick(null);
+  if (action === 0) return fetchQuick(false);
   if (!ticket || stamp !== ticket || action !== (action | 0) || action < 1 || action > 6) return;
   if (!(offered & (1 << (action - 1)))) return stop(DENIED);
   if (action === 6) {
     clearTask();
     task = {action: 6};
-    return fetchQuick(null);
+    return fetchQuick(false);
   }
-  if (!revision || Date.now() >= expiry || Date.now() < expiry - 70000) return stop(DENIED);
-  var command = { action: actions[action], revision: revision };
+  if (!offer || Date.now() >= expiry || Date.now() < expiry - 70000) return stop(DENIED);
+  var selected = offer;
   clearTask();
-  task = { action: action, checks: 0, until: Date.now() + (action === 2 ? 96000 : 48000) };
-  fetchQuick(command);
-});
-
-Pebble.addEventListener('showConfiguration', function () {
-  clay.config = configuration(options);
-  clay.meta.accountToken = clay.meta.watchToken = '';
-  Pebble.openURL(clay.generateUrl());
-});
-Pebble.addEventListener('webviewclosed', function (event) {
-  if (!event || !event.response) return;
-  try {
-    var raw = event.response;
-    var fields = JSON.parse(raw.charAt(0) === '{' ? raw : decodeURIComponent(raw));
-    var url = fields.APIServerUrl.value.trim().replace(/\/+$/, '');
-    var id = fields.PebbleID.value.trim();
-    if (!id && url === options.APIServerUrl) id = options.PebbleID;
-    var next = clean(url, id);
-    if (url && !next.APIServerUrl) return;
-    localStorage.setItem(SETTINGS, JSON.stringify(next));
-    var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
-    options = next;
-    if (changed || !task) {
-      clearTask();
-      fetchQuick(null);
-    }
-  } catch (e) { /* Leave existing options intact. */ }
+  task = { action: action, ticket: selected, checks: 0, until: Date.now() + (action === 2 ? 96000 : 48000) };
+  fetchQuick(true);
 });

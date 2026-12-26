@@ -4,6 +4,8 @@ var Clay = require('@rebble/clay');
 var configuration = require('./config');
 var messageKeys = require('message_keys');
 var SETTINGS = 'TAMATIME_LINK';
+var CACHE = 'beeplet.readings.v5';
+var CONTEXT = 'beeplet.context.v5';
 var options = loadOptions();
 // Clay registers component types at construction. The watch model may only
 // be known at showConfiguration, when unsupported controls are omitted.
@@ -120,12 +122,30 @@ function validateForm() {
   });
 }
 
+function endpoint(input) {
+  if (typeof input !== 'string' || input.length > 512) return '';
+  var url = input.trim().replace(/\/+$/, '');
+  var m = /^(https?):\/\/([a-z0-9._-]+|\[[a-f0-9:.]+\])(?::(\d{1,5}))?((?:\/[a-z0-9_~-]+)*\/watchface)$/i.exec(url);
+  if (!m || +m[3] > 65535 || +m[3] === 0 || !/\/watchface$/.test(url) || /\/pebble\//i.test(url)) return '';
+  if (m[1].toLowerCase() === 'http') {
+    // Limit plain HTTP to explicit, private addresses and local mDNS names.
+    var host = m[2].toLowerCase();
+    var lan = /^(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/.test(host)
+      && host.split('.').every(function (n) { return +n <= 255 && String(+n) === n; });
+    if (!lan && !/\.local$/.test(host)) return '';
+  }
+  return url;
+}
+
+function validKey(value) {
+  return typeof value === 'string' && /^[\x21-\x7e]{1,512}$/.test(value);
+}
+
 function clean(input) {
   var url = typeof input.APIServerUrl === 'string' ? input.APIServerUrl.trim().replace(/\/+$/, '') : '';
   var id = typeof input.PebbleID === 'string' ? input.PebbleID.trim() : '';
   // Never query /pebble/state or /state: they can transfer control of the game.
-  if (!/^https?:\/\/(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:.]+\])(?::\d{1,5})?(?:\/[a-zA-Z0-9_~-]+)*\/watchface$/.test(url) ||
-      /\/pebble\//i.test(url) || url.length > 512 || !/^[\x21-\x7e]{1,512}$/.test(id)) {
+  if (!endpoint(url) || !validKey(id)) {
     url = '';
     id = '';
   }
@@ -136,6 +156,8 @@ function clean(input) {
     UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
     Style: input.Style === 2 ? 2 : input.Style === 0 || (input.Style === undefined && input.Studio === false) ? 0 : 1,
     SecondLook: input.SecondLook !== false, Weather: input.Weather === true,
+    ConnectionEpoch: Number.isSafeInteger(input.ConnectionEpoch) && input.ConnectionEpoch>0 ? input.ConnectionEpoch : 0,
+    Dashboard: input.Dashboard === true,
     PowerHistory: input.PowerHistory === undefined || input.PowerHistory === true
   });
 }
@@ -259,6 +281,22 @@ function powerHeader(data) {
     (word >>> 11) & 1, model, steps, (word >>> 24) & 1, style, draws].join(',');
 }
 
+// The watch keeps its proven AppMessage path. Only an opted-in Dashboard
+// can use the existing 13-byte snapshot, never the LCD or a power sample.
+function shareContext(packet,at) {
+  if (!options.Dashboard) return;
+  try {
+    var context=packet && packet.ContextData;
+    if (!context || (packet.MotionData[1]&2) || (context[5]&128)) {
+      localStorage.removeItem(CONTEXT);
+      localStorage.removeItem(CACHE);
+      return;
+    }
+    localStorage.setItem(CONTEXT,JSON.stringify({generation:options.ConnectionEpoch,at:at,
+      bytes:context,profile:packet.MotionData[2]}));
+  } catch (e) { /* A storage failure never delays a frame. */ }
+}
+
 function requestState(data) {
   var now = Date.now();
   if (!options.APIServerUrl || (now >= lastRequest && now - lastRequest < 5000)) return;
@@ -275,8 +313,10 @@ function requestState(data) {
     activeRequest = null;
     if (xhr.status < 200 || xhr.status >= 300 || Date.now() - now > 5000) return;
     try {
-      pendingImage = screenMessage(JSON.parse(xhr.responseText));
+      var packet = screenMessage(JSON.parse(xhr.responseText));
+      pendingImage = packet;
       flush();
+      shareContext(packet,now);
     } catch (e) {
       // Keep the last confirmed picture. The watch tracks its expiry.
     }
@@ -355,16 +395,32 @@ Pebble.addEventListener('webviewclosed', function (event) {
       Style: modern && fields.Style ? +fields.Style.value : modern && fields.Studio ? +fields.Studio.value : options.Style,
       SecondLook: modern && fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
       Weather: modern && fields.Weather ? fields.Weather.value === true : options.Weather,
+      Dashboard: fields.Dashboard ? fields.Dashboard.value === true : options.Dashboard,
       PowerHistory: fields.PowerHistory ? fields.PowerHistory.value === true : options.PowerHistory
     }));
     if (url && !next.APIServerUrl) return;
-    localStorage.setItem(SETTINGS, JSON.stringify(next));
+    persistSettings(next);
   } catch (e) {
     return;
   }
 
   applySettings(next);
 });
+
+// An old 4.x account has epoch zero. A new link invalidates all menu
+// confirmations and readings even if the user later returns to that account.
+function persistSettings(next) {
+  var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
+  next.ConnectionEpoch = changed ? Math.max(Date.now(),options.ConnectionEpoch+1) : options.ConnectionEpoch;
+  if (changed && options.APIServerUrl) next.Dashboard=false;
+  localStorage.setItem(SETTINGS, JSON.stringify(next));
+  if (changed || !next.Dashboard) {
+    try {
+      localStorage.removeItem(CONTEXT);
+      localStorage.removeItem(CACHE);
+    } catch (e) { /* Epoch and opt-in are checked on every read. */ }
+  }
+}
 
 function applySettings(next) {
   var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
@@ -373,6 +429,13 @@ function applySettings(next) {
     pendingImage = lastLCD = previewPet = previewPower = null;
     cancelRequest();
     lastRequest = 0;
+  }
+  // Sharing only changes the phone. Avoid even a settings packet or a
+  // revision bump when that is the only change during motion playback.
+  if (!changed && next.Dashboard!==options.Dashboard &&
+      Object.keys(options).every(function(k){return k==='Dashboard' || next[k]===options[k];})) {
+    options=next;
+    return;
   }
   revision++;
   options = next;
@@ -385,13 +448,13 @@ function applySettings(next) {
 // SDK 4.44 bundled page. Return only non-secret fields. Display changes
 // are pushed to the current face without starting an HTTP request.
 Pebble.addEventListener('configmessage', function (e) {
-  var m = e.data || {}, next, id, url;
+  var m = e.data || {}, next, id, url, sharing=options.Dashboard;
   var model = platform(), modern = modernDial(model);
   if (m.type === 'load') {
     e.respond(Object.assign(dialSettings(options, modern), modern ? {
       Style: options.Style, SecondLook: options.SecondLook, Weather: options.Weather
     } : {}, {
-      APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID,
+      APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID, Dashboard: options.Dashboard,
       MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
       SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory,
       platform: model, lcd: lastLCD,
@@ -410,7 +473,7 @@ Pebble.addEventListener('configmessage', function (e) {
       // Older settings pages only know a subset of the fields. Apply an
       // explicit allowlist to keep omitted options and credentials intact.
       var changes = Object.assign({}, options);
-      var keys = ['MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory'];
+      var keys = ['MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory', 'Dashboard'];
       if (modern) keys.push('Style', 'SecondLook', 'Weather');
       configuration.dialFields(modern).forEach(function (field) { keys.push(field.key); });
       keys.forEach(function (key) {
@@ -418,8 +481,9 @@ Pebble.addEventListener('configmessage', function (e) {
       });
       next = clean(changes);
     } else throw Error();
-    localStorage.setItem(SETTINGS, JSON.stringify(next));
+    persistSettings(next);
     applySettings(next);
   } catch (err) { e.respond({ ok: false }); return; }
-  e.respond({ok: true, hasId: !!options.PebbleID});
+  e.respond({ok: true, hasId: !!options.PebbleID, Dashboard:options.Dashboard,
+    refresh:sharing!==options.Dashboard});
 });

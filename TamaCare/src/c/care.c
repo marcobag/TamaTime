@@ -2,9 +2,9 @@
 #include "lcd_symbols.h"
 
 // Only display fields and a short-lived UI ticket cross AppMessage.
-// The phone owns the actual server revision and private ID.
+// Only the bundled Beeplet plugin contacts the server for Care.
 enum Phase { START, READY, SETUP, OFFLINE, WORKING, DONE, LOST, FAILED,
-             DENIED, LAUNCH_ERROR, LAUNCHED, UNKNOWN, CONFIRM };
+             DENIED, LAUNCH_ERROR, LAUNCHED, UNKNOWN, NEED_BEEPLET, NEED_PERMISSION, CONFIRM };
 enum Choice { REFRESH, MEAL, GAME, CLEAN, MEDICINE, SITTER, PLAY, COUNT };
 static const char *const titles[] = {
   "Aggiorna", "Dai da mangiare", "Gioca", "Pulisci", "Medicina", "Tata per 1 ora", "Apri TE4P"
@@ -256,8 +256,10 @@ static void draw(Layer *layer, GContext *ctx) {
     accent = WARM;
     symbol = 10;
     switch (s_phase) {
-      case SETUP: title = "Collega Beeplet"; message = "Apri le impostazioni nell’app Pebble.";
+      case SETUP: title = "Collega Beeplet"; message = "Configura il quadrante Beeplet sul telefono.";
         symbol = 7; accent = ACCENT; break;
+      case NEED_BEEPLET: title = "Serve Beeplet 5"; message = "Installa il quadrante e aggiorna l’app Pebble."; break;
+      case NEED_PERMISSION: title = "Permessi"; message = "Autorizza Beeplet Care nell’app Pebble."; break;
       case OFFLINE: title = "Senza risposta"; message = "Verifica telefono e server."; break;
       case DONE: title = titles[s_work]; message = s_work == SITTER ? "Tata attiva per un’ora" : "Cura completata";
         accent = ACCENT; symbol = 8; break;

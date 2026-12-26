@@ -44,7 +44,7 @@ function phone(saved = valid, rejectPower = false, platform = 'emery') {
     require(name) { assert.ok(modules[name], name); return modules[name]; },
     XMLHttpRequest: Xhr,
     console: { log: (...args) => logs.push(args), error: (...args) => logs.push(args) },
-    localStorage: { getItem: k => store.get(k) || null, setItem: (k, v) => store.set(k, v) },
+    localStorage: { getItem: k => store.get(k) || null, setItem: (k, v) => store.set(k, v), removeItem:k=>store.delete(k) },
     setTimeout(fn) { timers.push(fn); },
     Date: class extends Date { static now() { return now; } },
     Pebble: {
@@ -508,4 +508,38 @@ test('all five smaller platforms share time, date and battery controls without e
     assert.equal(p.requests.length, 1);
     assert.equal(p.timers.length, 0);
   }
+});
+
+test('Dashboard toggle is local, clears private readings, and resets on an account change',()=>{
+  const p=phone();
+  p.ack();
+  assert.equal(p.config({type:'load'}).Dashboard,false);
+  const old=JSON.parse(p.store.get('TAMATIME_LINK'));
+  assert.equal(p.config({type:'look',Dashboard:true,ConnectionEpoch:123}).refresh,true);
+  assert.equal(p.config({type:'load'}).Dashboard,true);
+  assert.equal(p.sent.length,1);
+  assert.equal(p.requests.length,1);
+  const context=[1,1,3,3,12,16,3,255,255,45,0,255,255];
+  p.requests[0].respond({motion:image,context});
+  p.ack();
+  const compact=JSON.parse(p.store.get('beeplet.context.v5'));
+  assert.deepEqual(compact.bytes,context);
+  assert.equal(compact.generation,0);
+  assert.ok(!JSON.stringify(compact).includes(old.PebbleID));
+  p.store.set('beeplet.readings.v5','SAMPLE');
+  assert.equal(p.config({type:'look',Dashboard:false}).refresh,true);
+  assert.ok(!p.store.has('beeplet.context.v5') && !p.store.has('beeplet.readings.v5'));
+  assert.equal(p.requests.length,1);
+  assert.equal(p.sent.length,2);
+  p.config({type:'look',Dashboard:true});
+  p.request();
+  const next=p.config({type:'connect',APIServerUrl:URL_BASE,PebbleID:'replacement'});
+  assert.equal(next.refresh,true);
+  assert.equal(next.Dashboard,false);
+  assert.equal(p.requests.length,3);
+  assert.ok(p.requests[1].aborted);
+  assert.ok(JSON.parse(p.store.get('TAMATIME_LINK')).ConnectionEpoch>0);
+  p.requests[1].respond({motion:image,context});
+  assert.ok(!p.store.has('beeplet.context.v5'));
+  assert.equal(p.requests[2].headers['x-pebble-id'],'replacement');
 });

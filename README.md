@@ -5,27 +5,53 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 4.3
+## Beeplet 5.0
 
-Install over the previous builds. The watchface and phone plugin both appear
-as Beeplet in their respective sections. The quick care app is Beeplet Care.
-The three PBWs retain their respective UUIDs, stored settings and existing message keys.
-The server route, TE4P configuration and Dashboard source `tama/pet` stay the
-same. The source directories keep their historical names for existing builds.
+Install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
+the watchface once. Its bundled phone plugin runs when requested, including
+while Care is in the foreground. The watchface still works on its own.
 
-There are three independent installs. The watchface still works on its own.
+| Project | Role | Pebble targets |
+| --- | --- | --- |
+| [Beeplet](TamaTime) | Watchface, local animation, charge history and phone plugin | All seven SDK targets |
+| [Beeplet Care](TamaCare) | Quick Launch app for confirmed care | Time 2, Round 2, 2 Duo |
 
-| Project | Role |
-| --- | --- |
-| [Beeplet](TamaTime) | Watchface, optional local replay and charge history |
-| [Beeplet Care](TamaCare) | Native quick-launch watchapp for explicit, confirmed care |
-| [Beeplet](TamaPlugin) | Read-only phone plugin for Dashboard and compatible watchfaces |
+Use the [Pebble mobile app with plugin support](https://developer.repebble.com/guides/plugins/preview/)
+(2.0 or later) and a Beeplet server with the pet loaded, PEBBLE_ID set and
+the /watchface/state and /watchface/quick routes. The server and TE4P keep
+their existing configuration. The source directories keep their historical names.
 
-Use the same /watchface URL and private ID in each settings page. The phone
-keeps settings separate per app. Beeplet Care and the plugin require Beeplet
-3.1 with PEBBLE_ID set and the user’s pet loaded. Use the Pebble mobile app
-2.0 or later for plugins and live settings. On the watch, assign Beeplet Care to
-a Quick Launch button. No game, ROM or user data is bundled.
+### Updating from 4.x
+
+1. Update the watchface in place, select it, then check its saved connection.
+   The watchface and Care keep their UUIDs and AppMessage key assignments.
+   The 4.3 profile, display preferences and playback mode carry over.
+2. Update Care in place. Grant PetCare and InvokeAction for Beeplet. LaunchApps
+   is optional for the TE4P shortcut. Assign Care in Settings → Quick Launch.
+   Opening Care clears its obsolete 4.x credentials. If the two apps had
+   different accounts, verify the watchface pet before confirming a care.
+3. For Dashboard, enable **Condividi con Dashboard** in the watchface settings.
+   Select the new Beeplet source (same tama/pet, new provider UUID) and remove
+   only the [retired standalone plugin](TamaPlugin) from the phone.
+
+### Sharing and power
+
+The existing watchface profile stays in its per-UUID localStorage on the
+phone. Care has no settings page or network access. The plugin holds the
+server's one-use revision in secureStorage. A menu ticket expires for writes
+after 70 seconds. The provider also discards queued confirmations that have
+waited 8.5 seconds and never retries a POST. See [Care](TamaCare) for the
+read-only result checks.
+
+Sharing the pet's name and needs with Dashboard and other compatible
+consumers is off by default. It resets on account changes. Care uses
+separate permissions and works with this switch off. When enabled, the
+provider reuses the 13-byte status from a minute sync for requested fields
+it can supply. It can reuse a recent Care reading, or request /quick for
+missing details, such as a name. Readings expire within 60 seconds. A tile
+already displayed by another app may persist until that app refreshes.
+No Dashboard timer, Care timer or extra AppMessage is needed to play an
+animation. The watchface receives motion directly even if the plugin is idle.
 
 ## Reading the dial
 
@@ -80,7 +106,7 @@ Open the compiled PBW in the Pebble mobile app. On iPhone, use AirDrop
 or Files → Share → Pebble, then select **Beeplet** and open its settings.
 Use your own Beeplet base URL ending in **/watchface** (e.g.
 https://example.org/tama-link/watchface) and the same **x-pebble-id** as TE4P.
-Prefer HTTPS. Keep the ID private. The phone stores the ID locally. Only
+Use HTTPS. Plain HTTP is limited to private IPv4 addresses and .local hosts. Keep the ID private. The phone stores the ID locally. Only
 enter it again when switching servers or replacing it. Leave the address
 empty to disconnect. Never use /pebble for a watchface.
 
@@ -128,7 +154,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 4.3 keeps the watchface UUID and settings key from versions 2 to 4.2. **Storico batteria**
+Beeplet 5.0 keeps the watchface UUID and settings key from versions 2 to 4.3. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -158,13 +184,11 @@ for at least 24 hours, including Statico as a baseline.
 Use the [Pebble SDK](https://developer.repebble.com/sdk/) and Node.js.
 Tested with SDK 4.44. The repository deliberately includes no personal
 hostname. For a personal build, in a private copy replace the tama.example
-Internet domain in the watchface and plugin manifests with your hostname. Keep the optional
-Location permission in TamaTime if you want Pebble weather. Add an Internet
-permission with your domain to TamaCare alongside optional LaunchApps.
-Keep personal domains and private IDs out of the public tree.
+Internet domain in the watchface manifest with your hostname. Keep the optional
+Location permission in TamaTime if you want Pebble weather. Leave the Care
+manifest unchanged. Keep personal domains and private IDs out of the public tree.
 
-With a configurable server, the phone may prompt for a new domain on first
-use. Approve only your own service. For local network servers see the
+Approve only your own service. For local network servers see the
 [RePebble permissions guide](https://developer.repebble.com/guides/plugins/preview/).
 From the repository root run the following commands.
 
@@ -172,9 +196,11 @@ From the repository root run the following commands.
 cd TamaTime
 npm ci --ignore-scripts
 pebble build
+cd ../TamaCare
+pebble build
 cd ..
-node --test test/companion.test.cjs
-PBW_PATH=TamaTime/build/TamaTime.pbw node --test test/companion.test.cjs
+node --test test/companion.test.cjs test/plugin.test.cjs test/care.test.cjs
+PBW_PATH=TamaTime/build/TamaTime.pbw CARE_PBW_PATH=TamaCare/build/TamaCare.pbw node --test test/*.test.cjs
 cc -std=c99 -Wall -Wextra -Werror test/dial_layout_test.c -o /tmp/beeplet-layout
 /tmp/beeplet-layout
 cc -std=c99 -Wall -Wextra -Werror test/indicators_test.c -o /tmp/beeplet-indicators
@@ -192,7 +218,7 @@ if you change the glyphs or layout. It generates plates.h, four PNGs and embeds
 the same images in the offline settings page. The input masks are compiled
 from the user-supplied reference, with no source photo in the repository.
 
-The bundle is TamaTime/build/TamaTime.pbw. The original screenshots, historic
+The bundles are TamaTime/build/TamaTime.pbw and TamaCare/build/TamaCare.pbw. The original screenshots, historic
 artwork and legacy LCD mapping are from upstream. This fork has no
 affiliation with Bandai or Pebble.
 
