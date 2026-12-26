@@ -5,12 +5,12 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.1
+## Beeplet 5.2
 
-If you already use 5.0, update just the **Beeplet** watchface. Keep Beeplet
+If you already use 5.0 or 5.1, update just the **Beeplet** watchface. Keep Beeplet
 Care 5.0 installed. The watchface UUID, profile, AppMessage keys, network
-permissions and plugin contract stay the same. The new **Scena** setting
-defaults to **Automatica** and keeps your previous weather preference.
+permissions and plugin contract stay the same. Existing weather and scene
+settings carry over. The default **Scena** setting is **Automatica**.
 
 For a new installation, install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
 the watchface once. Its bundled phone plugin runs when requested, including
@@ -105,7 +105,7 @@ and sunset minutes, little endian, and byte 5 holds the estimated moon phase.
 
 Scenery advances only on existing LCD playback callbacks, using elapsed pose
 durations quantized to 250 ms. At rest the sky changes with the minute. At
-20% or less on battery, in detail view, during sleep or pause and out of focus,
+20% or less on battery, during sleep or pause and out of focus,
 there is no extra scenery motion. No scene starts a timer, lights up the watch
 or sends a frame to the phone. The existing preference packet can carry the
 same six weather bytes to apply a scene change immediately. The next normal
@@ -115,6 +115,12 @@ Trees, mountain ridges, blossoms, summer foliage and autumn leaves change with
 the month. The pet is drawn last with an outline. Its horizontal bounds also
 reserve space around the body when placing rain, snow, birds and drifting
 particles. A lightning bolt pulses only at its tip.
+
+On clear nights, including nights without a weather report, two stars change
+size in turn. A shooting star passes every eight seconds of playback when
+there is room beside the pet. The tips of the fir trees sway in winter, even
+on overcast nights. To check for motion select **Sempre** and **Sereno** with
+an awake, moving pet, then return **Scena** to **Automatica** for live weather.
 
 ## Preferences on all platforms
 
@@ -176,7 +182,9 @@ empty to disconnect. Never use /pebble for a watchface.
   with Location permission. Without it the face uses 06:00 and 18:00.
   No location is sent to Beeplet. Other platforms use a compact high-contrast display.
 - **Uno sguardo ai bisogni** shows confirmed food, joy, age and weight on a wrist
-  tap for five seconds on Time 2 and Round 2. Status prioritizes needs over
+  tap for five seconds on Time 2 and Round 2. In Living World, age and weight
+  replace the date and yellow and pink hearts show food and joy below the LCD.
+  The landscape stays visible throughout the gesture. Status prioritizes needs over
   sleep, evolution estimates, active sitter and the eight heart indicators.
   Originale keeps the indicator rows visible. The phone settings page previews
   the most recent 32 × 16 LCD when available. Design changes apply live.
@@ -198,7 +206,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.1 keeps the watchface UUID and settings key from versions 2 to 5.0. **Storico batteria**
+Beeplet 5.2 keeps the watchface UUID and settings key from versions 2 to 5.1. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge

@@ -69,7 +69,7 @@ static void details_panel(GContext *ctx,int cx,int top,int h,bool lcd[16][32],in
 }
 
 static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,bool paused,
-                         bool attention,bool seconds,bool clock24,const struct tm *tm) {
+                         bool attention,bool seconds,bool clock24,const struct tm *tm,bool peek) {
   bool valid = s_detail[0] == 1;
   int flags=valid?s_detail[5]:0;
   int need=valid?s_detail[6]:0;
@@ -88,6 +88,7 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   else if (flags&64) msg="UOVO";
   else if (need>0 && need<8) msg=needs[need];
   else if (attention) msg="TI CERCA";
+  else if (peek) msg=NULL;
   else if (s_prefs.info==2) msg="";
   else if (s_prefs.info==1 && valid && s_detail[1]<=4 && s_detail[2]<=4) msg=NULL;
   else if (celebrate()) msg="EVOLUZIONE!";
@@ -106,7 +107,7 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
       msg=text;
     } else msg="TATA";
   } else if (!valid || s_detail[1]>4 || s_detail[2]>4) msg="BEEPLET";
-  if (configured && s_prefs.info==3 && !stale && !(flags&128)) msg="";
+  if (configured && !peek && s_prefs.info==3 && !stale && !(flags&128)) msg="";
   if (stale || attention || need || (flags&128)) ink=GColorFromHEX(0xFFAA00);
   bool tail=seconds || !clock24;
   int width=tail?106:144, left=cx-(tail?78:72);

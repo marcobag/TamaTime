@@ -39,7 +39,7 @@ static void original_draw(GContext *ctx, GRect view, const struct tm *tm, bool l
   const bool paused=(s_motion.flags & MOTION_PAUSED) || (s_detail[0] && (s_detail[5]&8));
   const bool stale=s_stale || (s_detail[0] && (s_detail[5]&128));
   dial_header(ctx,cx,view.origin.y+(round?15:-2),round?72:89,tm,s_power,
-              s_configured,stale,GColorFromHEX(0xFFFFAA));
+              s_configured,stale,GColorFromHEX(0xFFFFAA),false);
   original_clock(ctx,cx,view.origin.y,tm,g);
   uint8_t active=s_configured && s_has_image ?
     beeplet_indicators(s_detail,s_showingAttentionIcon,stale,paused,peek) : 0;

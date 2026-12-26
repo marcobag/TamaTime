@@ -13,9 +13,13 @@ static GColor dial_accent(void) {
 }
 
 static void dial_header(GContext *ctx, int cx, int y, int inset, const struct tm *tm,
-                        BatteryChargeState p, bool configured, bool stale, GColor tint) {
+                        BatteryChargeState p, bool configured, bool stale, GColor tint, bool peek) {
   char date[24], percent[8];
-  dial_date(date,sizeof(date),s_prefs,tm);
+  bool stats=peek && s_detail[3]<100 && s_detail[4]<100;
+  if (stats) {
+    snprintf(date,sizeof(date),"%d %s  %d %s",s_detail[3],s_detail[3]==1?"anno":"anni",
+             s_detail[4],s_detail[5]&16?"g":"oz");
+  } else dial_date(date,sizeof(date),s_prefs,tm);
   bool has_date=*date!=0, has_battery=s_prefs.battery!=3;
   bool battery_icon=s_prefs.battery<=1, count=s_prefs.battery==0 || s_prefs.battery==2;
   bool quiet=s_prefs.quiet_icon && quiet_time_is_active();
@@ -31,8 +35,10 @@ static void dial_header(GContext *ctx, int cx, int y, int inset, const struct tm
     // Both status symbols can coincide on the smaller round chord.
     // Keep a complete date instead of letting the font wrap below the bar.
     bool long_date=s_prefs.date==0 || s_prefs.date==6 || s_prefs.date==7;
-    const bool narrow=width<86 && long_date;
-    if (long_date && width<64) {
+    const bool narrow=width<86 && (stats || long_date);
+    if (stats && width<76) {
+      snprintf(date,sizeof(date),"%da %d%s",s_detail[3],s_detail[4],s_detail[5]&16?"g":"oz");
+    } else if (!stats && long_date && width<64) {
       DialPrefs shorter=s_prefs;
       shorter.date=s_prefs.date==0 ? 1 : 3;
       dial_date(date,sizeof(date),shorter,tm);

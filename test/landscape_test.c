@@ -95,6 +95,62 @@ static void distinct(Panel p) {
   assert(memcmp(&frames[0],&next,sizeof(next))==0);
 }
 
+// Compare the outer 32 pixels of each side. The pet and clock cannot make
+// a static sky pass, even when the LCD is playing a full walk.
+static unsigned edge_changes(Panel p, const Image *a, const Image *b) {
+  unsigned count=0;
+  for (int y=0;y<p.h;++y) {
+    for (int x=0;x<32;++x) {
+      int right=2*p.half-1-x;
+      count+=a->pixel[y][x]!=b->pixel[y][x];
+      count+=a->pixel[y][right]!=b->pixel[y][right];
+    }
+  }
+  return count;
+}
+
+static void winter_evening(Panel p) {
+  // Four seconds of 500 ms holds with the pet awake, including both ends.
+  static Image frames[9];
+  for (int code=LW_LOCAL;code<=LW_CLOUD;++code) {
+    unsigned unique=0, peak=0;
+    for (unsigned i=0;i<9;++i) {
+      bool night=draw(p,12,19*60+8,code,2*i,false,code!=LW_LOCAL,360,1080,&frames[i]);
+      assert(night);
+      if (i) {
+        unsigned changed=edge_changes(p,&frames[i-1],&frames[i]);
+        if (changed>peak) peak=changed;
+      }
+      unsigned j=0;
+      while (j<i && edge_changes(p,&frames[j],&frames[i])) ++j;
+      if (j==i) ++unique;
+    }
+    if (unique<4 || peak<40)
+      fprintf(stderr,"Winter %dx%d scene %d: %u distinct margins, peak %u changed pixels\n",
+              p.half*2,p.h,code,unique,peak);
+    assert(unique>=4 && peak>=40);
+  }
+}
+
+static void shooting_star(Panel p) {
+  int x=p.cx-p.half,w=2*p.half;
+  for (int side=0;side<2;++side) {
+    QuietValley blocked=side ? (QuietValley){x+55,x+w-8} : (QuietValley){x+8,x+w-55};
+    GContext ctx={.panel=GRect(x,p.top,w,p.h)};
+    for (unsigned t=0;t<8;++t) {
+      // When the pet moves under a shooting star, the opposite side stays empty.
+      unsigned frame=32*side+t;
+      lw_meteor(&ctx,x,w,p.top,frame,blocked);
+      assert(!ctx.fills);
+      lw_meteor(&ctx,x,w,p.top,frame,(QuietValley){x+55,x+w-55});
+      assert(ctx.fills>0);
+      ctx.fills=0;
+    }
+    lw_meteor(&ctx,x,w,p.top,32*side+8,(QuietValley){x+55,x+w-55});
+    assert(!ctx.fills);
+  }
+}
+
 static void check_daylight(Panel p) {
   static const unsigned samples[][3]={
     {1,421,1017},{1,500,500},{1,900,450},{1,360,1440},{1,65535,65535},{0,421,1017}
@@ -148,6 +204,8 @@ int main(void) {
   memcpy(original,lcd,sizeof(lcd));
   for (unsigned i=0; i<sizeof(screens)/sizeof(*screens); ++i) {
     distinct(screens[i]);
+    winter_evening(screens[i]);
+    shooting_star(screens[i]);
     check_daylight(screens[i]);
     // Exercise every phase without rasterizing thousands of entire screens.
     for (unsigned phase=0; phase<256; ++phase)

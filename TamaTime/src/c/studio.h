@@ -38,14 +38,18 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   const DialLayout g=dial_layout(view.size.w==260,view.size.h,large);
   const GColor mint=dial_accent();
   const bool clock24=dial_24h(s_prefs,clock_is_24h_style());
+  const bool world=s_studio==2 && !stale && configured && has_image;
+  const bool peek=s_detail_timer && can_peek() && !stale;
+  // The five-second card would hide the whole four-second wrist animation.
+  // In Living World use the two existing strips and keep the LCD full size.
+  const bool strips=world && peek;
   graphics_context_set_fill_color(ctx,GColorBlack);
   graphics_fill_rect(ctx,view,0,GCornerNone);
-  if (g.header>=0) dial_header(ctx,cx,top+g.header,g.inset,tm,p,configured,stale,mint);
+  if (g.header>=0) dial_header(ctx,cx,top+g.header,g.inset,tm,p,configured,stale,mint,strips);
   if (g.sy) modern_clock(ctx,tm,cx,top+g.clock_y,g.sx,g.sy,clock24,mint);
   if (!g.scale) return;
   const int py=top+g.panel_y, ph=g.height;
-  const bool detail=s_detail_timer && can_peek() && !stale && ph>=60;
-  const bool world=s_studio==2 && !stale && configured && has_image && !detail;
+  const bool detail=peek && !world && ph>=60;
   bool night=false;
   if (world) {
     night=sky_panel(ctx,tm,cx,py,ph,g.half,s_detail[0] && (s_detail[5]&1),lcd);
@@ -66,6 +70,6 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
     lcd_draw_cells(ctx,lcd,cx-16*g.scale,top+g.lcd_y,g.scale,world,night);
   }
   if (g.footer>=0)
-    status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,seconds,clock24,tm);
+    status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,seconds,clock24,tm,strips);
 }
 #endif

@@ -37,11 +37,13 @@ static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snow
   GColor bark=night ? GColorBlack : GColorFromHEX(0x550055);
   block(ctx,x-2,base-22,5,23,bark);
   if (season==LW_WINTER) {
-    // Layered firs with cool highlights even on dry winter days.
+    // The trunk stays rooted. The flexible top follows the wind first.
+    int gust=lw_wave(phase);
     for (int i=0;i<4;i++) {
       int r=3+3*i,y=base-34+i*6;
-      block(ctx,x-r,y,2*r+1,7,night?GColorBlack:GColorFromHEX(0x005555));
-      block(ctx,x-r,y,r+3,3,snowy?GColorWhite:night?GColorFromHEX(0x0055AA):GColorFromHEX(0x55AAAA));
+      int left=x-r+gust*(3-i)/7;
+      block(ctx,left,y,2*r+1,7,night?GColorBlack:GColorFromHEX(0x005555));
+      block(ctx,left,y,r+3,3,snowy?GColorWhite:night?GColorFromHEX(0x0055AA):GColorFromHEX(0x55AAAA));
     }
     return;
   }
@@ -66,6 +68,33 @@ static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snow
     block(ctx,x-6+sway,base-34,14,4,GColorWhite);
     block(ctx,x-13,base-27,8,4,GColorWhite);
   }
+}
+
+// Size changes survive the limited contrast of a reflective display.
+// The two stars brighten at different times on the existing pose clock.
+static void lw_star(GContext *ctx,int x,int y,unsigned frame,QuietValley quiet) {
+  if(x+6>quiet.left && x-5<quiet.right) return;
+  static const uint8_t rays[8]={0,1,3,5,3,1,0,0};
+  int r=rays[(frame>>1)&7];
+  GColor c=r>=3 ? GColorWhite : GColorFromHEX(0xAAAAFF);
+  block(ctx,x-r,y,2*r+2,2,c);
+  if(r) block(ctx,x,y-r,2,2*r+2,c);
+  if(r==5) block(ctx,x-1,y-1,4,4,c);
+}
+
+static void lw_meteor(GContext *ctx,int x,int w,int top,unsigned frame,QuietValley quiet) {
+  // Alternate sides once per pass. A moving pet can occlude the trail,
+  // but must never send a shooting star across the panel mid-flight.
+  unsigned t=frame&31;
+  if(t>7) return;
+  int dir=(frame&32)?-1:1;
+  int px=(dir>0 ? x : x+w-2)+dir*(16+3*(int)t);
+  int py=top+29+2*(int)t;
+  if(dir>0 ? px+5>quiet.left : px-3<quiet.right) return;
+  block(ctx,px-dir*12,py-6,3,2,GColorFromHEX(0x5555AA));
+  block(ctx,px-dir*8,py-4,4,2,GColorFromHEX(0xAAAAFF));
+  block(ctx,px-dir*4,py-2,4,2,GColorFromHEX(0xAAFFFF));
+  glint(ctx,px,py,GColorWhite);
 }
 
 static void lw_moon(GContext *ctx,int x,int y,int phase) {
@@ -126,7 +155,11 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
       if(px<quiet.left || px>quiet.right) block(ctx,px,py,2,2,pale);
     }
     if(!wet) {
-      glint(ctx,x+28,top+14,(frame&8)?pale:GColorWhite);
+      if(code<LW_PARTIAL) {
+        lw_star(ctx,x+28,top+13,frame,quiet);
+        lw_star(ctx,x+w-13,top+41,frame+7,quiet);
+        if(!sleeping && h>=90) lw_meteor(ctx,x,w,top,frame,quiet);
+      }
       lw_moon(ctx,x+w-29,top+16,weather[5]&7);
     }
   } else if(!night && code<LW_CLOUD) {
@@ -183,7 +216,7 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
   block(ctx,x+7,base-3,w-14,3,turf);
   for(int side=-1;side<=1;side+=2) {
     int tx=cx+side*(half-19);
-    lw_tree(ctx,tx,base-9,season,night,snow,frame);
+    lw_tree(ctx,tx,base-9,season,night,snow,frame+(side>0?4:0));
     if(!winter && !snow && !fog) {
       for(int i=0;i<3;i++) {
         int px=tx-side*(12+10*i);
@@ -249,7 +282,7 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
         block(ctx,px,y,4,3,spring?GColorFromHEX(0xFF55AA):GColorFromHEX(0xFF5500));
         block(ctx,px+2,y-2,3,2,spring?GColorWhite:GColorFromHEX(0xFFAA00));
       } else if(i==1) {
-        int lift=frame&1?3:1;
+        int lift=frame&2?3:1;
         block(ctx,px-4,y-lift,4,4,GColorFromHEX(0xFFAA00));
         block(ctx,px+2,y-lift,4,4,GColorFromHEX(0xFFAA00));
         block(ctx,px,y-1,2,4,GColorBlack);

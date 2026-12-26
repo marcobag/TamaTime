@@ -178,7 +178,7 @@ static void advance(void *data) {
   if (glancing() && (!s_glance_ms || s_low)) return;
 #ifdef HAS_STUDIO
   // Background activity follows actual pet playback, never clock seconds.
-  world_advance(&s_world,s_studio==2 && !s_detail_timer,
+  world_advance(&s_world,s_studio==2,
       (s_detail[0] && (s_detail[5]&0xE9)) || (s_motion.flags&MOTION_PAUSED),
       s_power.charge_percent,s_power.is_charging || s_power.is_plugged);
 #endif
