@@ -374,6 +374,106 @@ test('v4 instant preferences and opt-in weather merge into the existing minute r
   assert.equal(p.requests.length,2);
 });
 
+test('confirmed sitter care extends only the outgoing watch packet on all platforms', () => {
+  const context = [1,3,4,5,21,4,0,255,255,50,0,255,255];
+  const motion = [1,0,1,5,...image.slice(4)];
+  const actions = ['meal','snack','game','clean','medicine','lights','discipline'];
+  for (const model of ['emery','gabbro','flint','basalt','chalk','diorite','aplite']) {
+    const p = phone({...valid, Dashboard:true},false,model);
+    p.ack();
+    for (const [i,action] of actions.entries()) {
+      if (i) p.request();
+      const sitterEvent = {action, at:0x19ffedcba01+i, ageSec:i ? 89 : 0};
+      p.requests[i].respond({motion,context,sitterEvent});
+      assert.deepEqual(p.sent[i+1], {MotionData:motion,
+        ContextData:[...context,i+1,1+i,0xba,0xdc,0xfe]});
+      assert.deepEqual(JSON.parse(p.store.get('beeplet.context.v5')),
+        {generation:0,at:100000+60000*i,bytes:context,profile:1});
+      const view = p.config({type:'load'});
+      assert.deepEqual(view.pet,{at:100000+60000*i,food:3,joy:4,asleep:false,need:0,call:false,sitter:true});
+      assert.ok(!('sitterEvent' in view));
+      p.ack();
+    }
+    assert.equal(p.requests.length,actions.length);
+    assert.equal(p.sent.length,actions.length+1);
+    assert.equal(p.timers.length,0);
+    assert.deepEqual(p.logs,[]);
+  }
+});
+
+test('unconfirmed care and invalid snapshots preserve the original payload', () => {
+  const context = [1,3,4,5,21,4,0,255,255,50,0,5,0];
+  const event = {action:'lights',at:0x100000000,ageSec:1};
+  const p = phone();
+  p.ack();
+  function check(motion,base,sitterEvent,expected,active) {
+    if (p.sent.length>1) p.request();
+    p.requests.at(-1).respond({motion,context:base,sitterEvent});
+    assert.deepEqual(p.sent.at(-1), expected ? {MotionData:motion,ContextData:expected} : {MotionData:motion});
+    const view = p.config({type:'load'});
+    if (active) {
+      assert.equal(view.pet.sitter,true);
+      assert.equal(view.pet.ending,true);
+    }
+    else assert.ok(!view.pet || !('sitter' in view.pet));
+    p.ack();
+  }
+  for (const invalid of [undefined,null,{},[],true,'meal',{action:'meal'},
+    ...['', 'manual','Meal','__proto__','meal ',1,['meal']].map(action=>({...event,action})),
+    ...[0,-1,null,1.1,'42',Number.MAX_SAFE_INTEGER+1].map(at=>({...event,at})),
+    ...[-1,90,null,3.2,'1'].map(ageSec=>({...event,ageSec}))])
+    check(image,context,invalid,context,true);
+  for (const [i,x] of [[1,5],[2,255],[3,100],[4,101],[5,0],[5,12],[5,36],[5,68],[5,132],
+    [6,8],[7,24],[8,60],[11,0],[12,6]]) {
+    const bad=context.slice();
+    bad[i]=x;
+    check(image,bad,event,bad,false);
+  }
+  for (const bad of [undefined,context.slice(0,12),[...context,0],[2,...context.slice(1)]])
+    check(image,bad,event,null,false);
+  for (const flags of [2,4,8]) check([1,flags,...image.slice(2)],context,event,context,false);
+  const sleeping = context.slice();
+  sleeping[5] |= 1;
+  check(image,sleeping,event,[...sleeping,6,0,0,0,0],true);
+  assert.equal(p.timers.length,0);
+  assert.equal(p.store.size,1);
+});
+
+test('queued sitter receipts expire locally without extra messages, fetches or timers', () => {
+  const context = [1,4,3,2,12,4,0,255,255,255,255,10,0];
+  const sitterEvent = {action:'game',at:0x100000001,ageSec:89};
+  const slow = phone();
+  slow.ack();
+  slow.request(1100);
+  slow.requests[0].respond({motion:image,context,sitterEvent});
+  assert.equal(slow.requests.length,1);
+  assert.deepEqual(slow.sent.at(-1),{MotionData:image,ContextData:context});
+  for (const delayed of [false,true]) {
+    const p = phone({...valid,Style:2, Weather:true,Dashboard:true});
+    p.requests[0].respond({motion:image,context,sitterEvent});
+    assert.equal(p.sent.length,1);
+    if (delayed) p.request(1000);
+    p.ack();
+    const packet=p.sent.at(-1);
+    assert.deepEqual(packet.ContextData,delayed ? context : [...context,3,1,0,0,0]);
+    assert.equal(packet.WeatherData.length,6);
+    assert.equal(p.timers.length,0);
+    p.nack();
+    assert.equal(p.timers.length,1);
+    p.timers.shift()();
+    assert.deepEqual(p.sent.at(-1),packet);
+    p.nack();
+    p.request(1000);
+    p.timers.shift()();
+    assert.deepEqual(p.sent.at(-1),{...packet,ContextData:context});
+    p.ack();
+    assert.equal(p.requests.length,1);
+    assert.equal(p.sent.length,4);
+    assert.equal(p.timers.length,0);
+    assert.deepEqual(JSON.parse(p.store.get('beeplet.context.v5')).bytes,context);
+  }
+});
+
 test('Living World keeps six weather bytes and only shows explicitly reported fog or storms', () => {
   const codes = ['unknown','sun','partly_cloudy','cloudy','light_rain','heavy_rain',
     'light_snow','heavy_snow','rain_and_snow'];

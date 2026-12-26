@@ -31,6 +31,9 @@ static BatteryChargeState s_power;
 #include "dial_prefs.h"
 static DialPrefs s_prefs;
 static bool s_seconds_requested;
+static AppTimer *s_detail_timer;
+static uint8_t s_detail[13];
+static time_t s_last_look;
 #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
 #define HAS_STUDIO
 #include "world_motion.h"
@@ -44,9 +47,8 @@ static AppTimer *s_lost_timer;
 static time_t s_last_short_vibe;
 static uint8_t s_studio;
 static bool s_look;
-static AppTimer *s_detail_timer;
-static uint8_t s_detail[13], s_weather[6];
-static time_t s_last_look, s_celebrate, s_sky_at;
+static uint8_t s_weather[6];
+static time_t s_celebrate, s_sky_at;
 static bool s_was_alive;
 static void select_layout(void);
 #endif
@@ -96,6 +98,8 @@ static void cancel_timer(AppTimer **timer) {
   if (*timer) app_timer_cancel(*timer);
   *timer = NULL;
 }
+
+#include "sitter.h"
 
 static TimeUnits effective_tick(void) {
   return dial_seconds(s_prefs, s_seconds_requested, s_power.charge_percent,
@@ -281,12 +285,13 @@ static void glance(void) {
   advance(NULL);
 }
 
-#ifdef HAS_STUDIO
 static void close_details(void *data) {
+  (void)data;
   s_detail_timer = NULL;
   layer_mark_dirty(s_dial);
 }
 
+#ifdef HAS_STUDIO
 static bool can_peek(void) {
   return s_look && s_configured && s_focused && !s_stale && s_detail[0] &&
     !(s_detail[5] & 0xE0) && s_detail[1] <= 4 && s_detail[2] <= 4;
@@ -294,15 +299,17 @@ static bool can_peek(void) {
 #endif
 
 static void gesture(AccelAxisType axis, int32_t direction) {
+  bool peek = s_focused && sitter_active();
 #ifdef HAS_STUDIO
+  peek |= can_peek();
+#endif
   time_t now = time(NULL);
-  if (can_peek() && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
+  if (peek && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
       (now < s_last_gesture || now - s_last_gesture >= 2)) {
     s_last_look = now;
     s_detail_timer = app_timer_register(5000, close_details, NULL);
     if (s_detail_timer) layer_mark_dirty(s_dial);
   }
-#endif
   if (s_mode == ON_GESTURE || automatic_on_battery()) glance();
 }
 
@@ -315,6 +322,7 @@ static void light_changed(bool on) {
 static void update_listening(void) {
   bool ready = playable() && !s_stale && s_focused && !s_low;
   bool tap = ready && (s_mode == ON_GESTURE || automatic_on_battery());
+  tap |= s_focused && sitter_active();
 #ifdef HAS_STUDIO
   sync_sleep_timer();
   tap |= can_peek();
@@ -342,10 +350,14 @@ static void suspend_playback(void) {
 static void focus_changed(bool focused) {
   s_focused = focused;
 #ifdef HAS_STUDIO
-  if (!focused) { cancel_timer(&s_detail_timer); cancel_timer(&s_lost_timer); }
+  if (!focused) cancel_timer(&s_lost_timer);
   else if (!s_studio) refresh_status();
 #endif
-  if (!focused) suspend_playback();
+  if (!focused) {
+    cancel_timer(&s_detail_timer);
+    sitter_dismiss();
+    suspend_playback();
+  }
   else if ((s_mode == ALWAYS || (s_mode == AUTO && !automatic_on_battery())) && s_motion.count && !s_stale) schedule_step();
   update_listening();
 }
@@ -367,9 +379,8 @@ static void battery_changed(BatteryChargeState battery) {
 
 static void expire(void *data) {
   s_expiry = NULL;
-#ifdef HAS_STUDIO
   cancel_timer(&s_detail_timer);
-#endif
+  sitter_clear();
   s_stale = true;
   suspend_playback();
   update_listening();
@@ -422,11 +433,16 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
   bool moving = s_motion.count && !s_stale;
   uint8_t profile = s_motion.profile, stage = s_motion.stage;
   if (!motion_parse(&s_motion, bytes, len)) return;
-#ifdef HAS_STUDIO
   Tuple *detail = dict_find(iter, MESSAGE_KEY_ContextData);
   memset(s_detail, 0, sizeof(s_detail));
-  if (detail && detail->type == TUPLE_BYTE_ARRAY && detail->length == sizeof(s_detail) &&
-      detail->value->uint8 == 1) memcpy(s_detail, detail->value->data, sizeof(s_detail));
+  if (detail && detail->type == TUPLE_BYTE_ARRAY &&
+      (detail->length == SITTER_CONTEXT || detail->length == SITTER_RECEIPT) && detail->value->uint8 == 1) {
+    memcpy(s_detail, detail->value->data, sizeof(s_detail));
+    sitter_receive(detail->value->data,detail->length,s_motion.flags);
+  } else sitter_clear();
+  if (!s_detail[0] || (s_detail[5] & 0xE8) || (s_motion.flags & (MOTION_STALE | MOTION_PAUSED)))
+    cancel_timer(&s_detail_timer);
+#ifdef HAS_STUDIO
   memset(s_weather, 0, sizeof(s_weather));
   s_sky_at = 0;
   accept_sky(iter);
@@ -434,7 +450,6 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
   bool keep_sleep=night && s_sleep_pose && profile==s_motion.profile && stage==s_motion.stage &&
                   !s_stale && s_studio==2 && s_mode!=STILL;
   if (!keep_sleep) s_sleep_pose=night;
-  if (!s_detail[0] || (s_detail[5] & 0xE8)) cancel_timer(&s_detail_timer);
   bool alive = s_detail[0] && !(s_detail[5] & 0xE8) && !(s_motion.flags & (MOTION_STALE | MOTION_PAUSED));
   if (s_was_alive && alive && profile == s_motion.profile && stage != s_motion.stage &&
       ((stage == 1 && s_motion.stage == 2) ||
@@ -509,14 +524,16 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_last_sync = 0;
 #endif
     s_has_image = false;
-#ifdef HAS_STUDIO
+    cancel_timer(&s_detail_timer);
+    sitter_clear();
+    s_sitter=(Sitter){0};
     s_detail[0] = 0;
+#ifdef HAS_STUDIO
     s_was_alive = false;
     s_celebrate = 0;
     s_world=(WorldMotion){0};
     s_sleep_pose=0;
     s_sky_at = 0;
-    cancel_timer(&s_detail_timer);
 #endif
     suspend_playback();
     cancel_timer(&s_expiry);
@@ -610,11 +627,12 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
       attention && attention->length) {
     suspend_playback();
     s_motion.count = 0;
-#ifdef HAS_STUDIO
+    cancel_timer(&s_detail_timer);
+    sitter_clear();
     s_detail[0] = 0;
+#ifdef HAS_STUDIO
     s_was_alive = false;
     s_sleep_pose=0;
-    cancel_timer(&s_detail_timer);
 #endif
     set_screen_to_last_state(ram->value->data);
     s_motion.flags = 0;
@@ -789,9 +807,8 @@ static void deinit(void) {
   connection_service_unsubscribe();
   cancel_timer(&s_lost_timer);
 #endif
-#ifdef HAS_STUDIO
   cancel_timer(&s_detail_timer);
-#endif
+  sitter_clear();
   update_listening();
   app_focus_service_unsubscribe();
   battery_state_service_unsubscribe();

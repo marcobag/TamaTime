@@ -65,6 +65,9 @@ static void original_draw(GContext *ctx, GRect view, const struct tm *tm, bool l
     // Replace the entire lower row, including the outermost marks.
     block(ctx,cx-2*g->pitch,cy+offset-13,4*g->pitch,26,GColorBlack);
     label(ctx,warning,GColorWhite,GRect(cx-67,cy+offset-13,134,24),GTextAlignmentCenter);
+  } else if (sitter_notice() && !s_showingAttentionIcon && !s_detail[6]) {
+    block(ctx,cx-2*g->pitch,cy+offset-14,4*g->pitch,28,GColorBlack);
+    care_notice(ctx,cx,cy+offset-13,sitter_notice(),tm->tm_sec);
   }
 }
 

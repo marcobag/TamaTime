@@ -16,17 +16,19 @@ enum { MINUTE_UNIT, SECOND_UNIT, APP_MSG_OK, TUPLE_BYTE_ARRAY, TUPLE_INT, TUPLE_
 enum { MESSAGE_KEY_JSReady, MESSAGE_KEY_Configured, MESSAGE_KEY_MotionData,
        MESSAGE_KEY_STATEmemory, MESSAGE_KEY_STATEshowing_attention_icon,
        MESSAGE_KEY_UseSeconds, MESSAGE_KEY_SwapScreens, MESSAGE_KEY_MotionMode,
-       MESSAGE_KEY_RequestState, MESSAGE_KEY_Draws, MESSAGE_KEY_DialPrefs, KEY_COUNT };
+       MESSAGE_KEY_RequestState, MESSAGE_KEY_Draws, MESSAGE_KEY_DialPrefs,
+       MESSAGE_KEY_ContextData, KEY_COUNT };
 
 // Timers are one-shot. Callbacks run at their deadline and can re-arm themselves.
 typedef struct { unsigned due; void (*callback)(void *); void *data; } AppTimer;
-static AppTimer timers[2]; // one motion timer and one expiry timer
+enum { TIMER_SLOTS = 4 }; // motion, state expiry, care notice and wrist peek
+static AppTimer timers[TIMER_SLOTS];
 static unsigned now_ms = 86400000;
 #define time(ptr) ((time_t)(now_ms / 1000))
 #define localtime gmtime
 static AppTimer *app_timer_register(unsigned delay, void (*callback)(void *), void *data) {
   assert(delay > 0);
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < TIMER_SLOTS; ++i) {
     if (timers[i].callback) continue;
     timers[i] = (AppTimer){now_ms + delay, callback, data};
     return &timers[i];
@@ -42,7 +44,7 @@ static void elapse(unsigned delay) {
   unsigned end = now_ms + delay;
   for (;;) {
     AppTimer *next = NULL;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < TIMER_SLOTS; ++i) {
       if (timers[i].callback && timers[i].due <= end &&
           (!next || timers[i].due < next->due)) next = &timers[i];
     }

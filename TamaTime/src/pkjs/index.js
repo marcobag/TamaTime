@@ -252,7 +252,7 @@ function flush() {
   if (!(clearPrevious || pendingOptions || pendingImage)) return;
   var version = revision;
   var key = clearPrevious ? 'clear' : pendingOptions ? 'settings' : 'image';
-  var payload;
+  var payload, receipt;
   if (key === 'clear') {
     payload = { Configured: 0 };
   } else if (key === 'settings') {
@@ -263,7 +263,8 @@ function flush() {
     };
     if (pendingSky) payload.WeatherData = weatherBytes();
   } else {
-    payload = pendingImage;
+    payload = pendingImage.packet;
+    receipt = pendingImage.receipt;
     pendingImage = null;
     // Sample at send time. An image queued behind a preference update
     // cannot undo the selected scene or revive disabled weather.
@@ -298,7 +299,15 @@ function flush() {
       flush();
     }
     try {
-      Pebble.sendAppMessage(payload, function () { finish(true); }, function () { finish(false); });
+      // Extend the watch's copy only. A queued image or Bluetooth retry
+      // can outlive a care receipt, but the base context is still useful.
+      var outgoing = payload;
+      if (receipt) {
+        var sentAt = Date.now();
+        if (sentAt >= receipt.received && sentAt < receipt.until)
+          outgoing = Object.assign({}, payload, {ContextData: payload.ContextData.concat(receipt.bytes)});
+      }
+      Pebble.sendAppMessage(outgoing, function () { finish(true); }, function () { finish(false); });
     } catch (e) {
       finish(false);
     }
@@ -311,6 +320,30 @@ function bytes(values, min, max) {
     values.every(function (b) { return typeof b === 'number' && b === (b & 255); });
 }
 
+// Never infer a completed care from changes in the gauges. Only a
+// confirmed server event from a live shift can extend the 13-byte v1 data.
+function sitterActive(packet) {
+  var c = packet.ContextData, motion = packet.MotionData;
+  var remaining = c && (c[11] | (c[12] << 8));
+  return c && !(motion[1] & ~1) && (c[5] & 0xec) === 4 &&
+    ((remaining > 0 && remaining <= 1440) || remaining === 65535) &&
+    c[1] <= 4 && c[2] <= 4 && c[6] <= 7 && (c[3] < 100 || c[3] === 255) &&
+    (c[4] < 100 || c[4] === 255) && ((c[7] < 24 && c[8] < 60) || (c[7] === 255 && c[8] === 255));
+}
+
+function sitterReceipt(packet, event, requestedAt) {
+  if (!event || !sitterActive(packet) || !Number.isSafeInteger(event.at) || event.at <= 0 ||
+      !Number.isInteger(event.ageSec) || event.ageSec < 0 || event.ageSec >= 90) return null;
+  var code = ['meal','snack','game','clean','medicine','lights','discipline'].indexOf(event.action) + 1;
+  if (!code) return null;
+  // Use the server's age to tolerate clock skew and conservatively charge
+  // the full HTTP latency to the receipt's 90-second lifetime. Low 32 bits of
+  // the millisecond timestamp are an opaque identifier for deduplication.
+  var t = event.at;
+  return {received: requestedAt, until: requestedAt + (90 - event.ageSec) * 1000,
+          bytes: [code, t & 255, (t >>> 8) & 255, (t >>> 16) & 255, t >>> 24]};
+}
+
 function screenMessage(data) {
   if (!data) return null;
   if (bytes(data.motion, 70, 448) && data.motion[0] === 1) {
@@ -321,6 +354,10 @@ function screenMessage(data) {
       !(data.motion[1]&6) && value.ContextData[1]<=4 && value.ContextData[2]<=4 ?
       { at: Date.now(), food: value.ContextData[1], joy: value.ContextData[2],
         asleep: !!(value.ContextData[5]&1), need: value.ContextData[6], call: !!(data.motion[1]&1) } : null;
+    if (previewPet && sitterActive(value)) {
+      previewPet.sitter = true;
+      if ((data.context[11] | (data.context[12] << 8)) <= 5) previewPet.ending = true;
+    }
     return value;
   }
   // Older Beeplet versions return the full state. Only forward display
@@ -386,8 +423,9 @@ function requestState(data) {
     activeRequest = null;
     if (xhr.status < 200 || xhr.status >= 300 || Date.now() - now > 5000) return;
     try {
-      var packet = screenMessage(JSON.parse(xhr.responseText));
-      pendingImage = packet;
+      var state = JSON.parse(xhr.responseText);
+      var packet = screenMessage(state);
+      pendingImage = packet && {packet: packet, receipt: sitterReceipt(packet, state.sitterEvent, now)};
       flush();
       shareContext(packet,now);
     } catch (e) {

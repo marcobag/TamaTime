@@ -7,9 +7,9 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.4
+## Beeplet 5.5
 
-If you already use 5.0 through 5.3, update the **Beeplet** watchface in place.
+If you already use 5.0 through 5.4, update the **Beeplet** watchface in place.
 Beeplet Care 5.0 still works. Care 5.4 updates the creator name in the package.
 The watchface UUID, profile, AppMessage keys, network
 permissions and plugin contract stay the same. Existing weather and scene
@@ -18,6 +18,28 @@ settings carry over. The default **Scena** setting is **Automatica**.
 For a new installation, install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
 the watchface once. Its bundled phone plugin runs when requested, including
 while Care is in the foreground. The watchface still works on its own.
+
+### Sitter on the watch
+
+The shield with a heart means the sitter is active, including during sleep
+and with both battery and date hidden. A wrist tap reveals the estimated
+end time for five seconds, even in Statico. A manual shift has no deadline.
+During the last five minutes the shield shows an exclamation mark and turns
+amber on colour screens. A brief silent warning appears once as the watch
+enters that window. The shield clears when a shift ends or its data expires.
+
+In Studio and Living World, **In basso → Automatico** shows food in yellow
+and happiness in pink, sleep with the pet's wake time, or an approaching
+evolution. An unresolved need takes priority. The most recent confirmed
+automatic care can briefly replace this strip for six seconds at sync.
+The icon moves with existing watch updates. Statico and battery power at
+20% or less keep it still. The shield, wrist tap and confirmations add no
+polling, periodic timer, vibration or watch storage writes.
+
+Originale uses the lower indicator row for brief messages. Compact faces
+use the date area and put hearts in the free margin when space permits.
+The shield works with existing v1 context. **Beeplet Server 3.4.5** adds
+care confirmations. Updating the watchface leaves Beeplet Care unchanged.
 
 | Project | Role | Pebble targets |
 | --- | --- | --- |
@@ -216,10 +238,9 @@ empty to disconnect. Never use /pebble for a watchface.
   No location is sent to Beeplet. Other platforms use a compact high-contrast display.
 - **Uno sguardo ai bisogni** shows confirmed food, joy, age and weight on a wrist
   tap for five seconds on Time 2 and Round 2. In Living World, age and weight
-  replace the date and yellow and pink hearts show food and joy below the LCD.
-  The landscape stays visible throughout the gesture. Status prioritizes needs over
-  sleep, evolution estimates, active sitter and the eight heart indicators.
-  Originale keeps the indicator rows visible. The phone settings page previews
+  replace the date. With an active sitter the end time uses the lower strip
+  or, when a higher-priority message is visible, the header. The landscape
+  stays visible throughout the gesture. The phone settings page previews
   the most recent 32 × 16 LCD when available. Design changes apply live.
 - **Tamagotchi in grande** enlarges the LCD while keeping the clock readable.
   **Mostra i secondi** is off by default.
@@ -239,7 +260,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.4 keeps the watchface UUID and settings key from versions 2 to 5.3. **Storico batteria**
+Beeplet 5.5 keeps the watchface UUID and settings key from versions 2 to 5.4. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -321,6 +342,19 @@ death, egg and stale. Byte 6 is the need code. Bytes 7–8 are the wake hour
 and minute on the pet clock. Bytes 9–12 are two little-endian estimates in
 minutes for evolution and the end of the current sitter shift. Unknown numeric
 values use 255 or 65535. Weather data is added locally on the phone.
+
+The optional top-level `sitterEvent` contains `action`, `at` (epoch milliseconds)
+and `ageSec` (0–89). The server reports only a completed automatic action in
+the current active shift. A manual care, a lost game or a change in hearts
+alone never produces a confirmation. This is a snapshot, so offline or
+superseded events can be missed. The phone checks freshness again on each
+Bluetooth attempt, with no extra request. Dashboard data stays at 13 bytes.
+
+Only the watch-bound ContextData can grow to 18 bytes. Byte 13 selects
+meal, snack, game, clean, medicine, lights or discipline (1 through 7).
+Bytes 14–17 carry the low 32 bits of `at`, little-endian. The watch uses
+the action and identifier to suppress duplicates within the current session.
+The identifier is never written to flash.
 
 ## Motion protocol v1
 

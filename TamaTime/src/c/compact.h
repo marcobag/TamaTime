@@ -4,14 +4,26 @@
 #include "numerals.h"
 #include "lcd_runs.h"
 
-// Reserve a narrow battery slot on Chalk so the full weekday still fits.
-static void compact_header(GContext *ctx, int cx, bool round, const struct tm *tm, GColor accent) {
+static void compact_header(GContext *ctx, int cx, bool round, const struct tm *tm, GColor accent,
+                           bool active) {
   const int half = round ? 58 : 68, top = round ? 16 : 2;
   char date[24], power[8];
-  dial_date(date,sizeof(date),s_prefs,tm);
   bool icon=s_prefs.battery<2, count=s_prefs.battery==0 || s_prefs.battery==2;
   int width=(icon?16:0)+(count?30:0)+(icon&&count?2:0);
-  int end = *date ? cx+half : cx+width/2;
+  const int used=width+(active ? (width ? 15 : 12) : 0);
+  const int space=2*half-used;
+  const uint8_t notice=active ? sitter_notice() : 0;
+  if (active && sitter_peek()) sitter_time(date,sizeof(date),tm,space<75);
+  else if (notice) snprintf(date,sizeof(date),"%s",sitter_label(notice));
+  else {
+    DialPrefs prefs=s_prefs;
+    // Drop the weekday only on the narrowest Chalk chord with both battery fields.
+    if (space<64 && (prefs.date==0 || prefs.date==6)) prefs.date=prefs.date==0 ? 1 : 3;
+    dial_date(date,sizeof(date),prefs,tm);
+  }
+  // The shield owns its slot even when both date and battery are hidden.
+  int end = *date ? cx+half : cx+used/2;
+  if (active) sitter_draw_shield(ctx,end-used,top+4);
   if (*date) {
     graphics_context_set_text_color(ctx,accent);
 #ifdef PBL_PLATFORM_CHALK
@@ -20,8 +32,8 @@ static void compact_header(GContext *ctx, int cx, bool round, const struct tm *t
     static char previous[24];
     static int available;
     static bool thin;
-    if (available!=2*half-width || strcmp(previous,date)) {
-      available=2*half-width;
+    if (available!=space || strcmp(previous,date)) {
+      available=space;
       snprintf(previous,sizeof(previous),"%s",date);
       thin=graphics_text_layout_get_content_size(date,fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
         GRect(0,0,180,22),GTextOverflowModeTrailingEllipsis,GTextAlignmentLeft).w>available-2;
@@ -30,8 +42,8 @@ static void compact_header(GContext *ctx, int cx, bool round, const struct tm *t
 #else
     graphics_draw_text(ctx,date,fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
 #endif
-                       GRect(cx-half,top,2*half-width,19),GTextOverflowModeTrailingEllipsis,
-                       width?GTextAlignmentLeft:GTextAlignmentCenter,NULL);
+                       GRect(cx-half,top,space,19),GTextOverflowModeTrailingEllipsis,
+                       used?GTextAlignmentLeft:GTextAlignmentCenter,NULL);
   }
   if (count) {
     snprintf(power,sizeof(power),"%d%%",s_power.charge_percent);
@@ -56,6 +68,31 @@ static void compact_header(GContext *ctx, int cx, bool round, const struct tm *t
   }
 }
 
+// Two 30 px groups, separated by 8 px. Dashes mark empty slots on mono too.
+static void compact_hearts(GContext *ctx,int left,int y,bool on_paper) {
+  for (int group=0; group<2; ++group) {
+#ifdef PBL_COLOR
+    GColor ink=on_paper ? (group ? GColorFromHEX(0xAA0055) : GColorFromHEX(0xAA5500)) :
+                          (group ? GColorFromHEX(0xFF55AA) : GColorFromHEX(0xFFFF55));
+#else
+    GColor ink=on_paper ? GColorBlack : GColorWhite;
+#endif
+    graphics_context_set_fill_color(ctx,ink);
+    for (int i=0; i<4; ++i) {
+      int x=left+38*group+8*i;
+      if (i>=s_detail[1+group]) {
+        graphics_fill_rect(ctx,GRect(x+1,y+2,4,1),0,GCornerNone);
+        continue;
+      }
+      graphics_fill_rect(ctx,GRect(x,y,2,1),0,GCornerNone);
+      graphics_fill_rect(ctx,GRect(x+4,y,2,1),0,GCornerNone);
+      graphics_fill_rect(ctx,GRect(x,y+1,6,2),0,GCornerNone);
+      graphics_fill_rect(ctx,GRect(x+1,y+3,4,1),0,GCornerNone);
+      graphics_fill_rect(ctx,GRect(x+2,y+4,2,1),0,GCornerNone);
+    }
+  }
+}
+
 static void compact_update(Layer *layer, GContext *ctx) {
 #ifdef PBL_PLATFORM_CHALK
   const bool round = true;
@@ -73,6 +110,7 @@ static void compact_update(Layer *layer, GContext *ctx) {
   const bool large = !s_time_on_big_screen;
   const bool h24 = dial_24h(s_prefs,clock_is_24h_style());
   const bool seconds = time_units == SECOND_UNIT;
+  const bool active = sitter_active();
   const int hour = h24 ? tm.tm_hour : (tm.tm_hour+11)%12+1;
   const char *status = !s_configured || !s_has_image ? "" : s_stale ? "OFFLINE" :
     (s_motion.flags & MOTION_PAUSED) ? "PAUSA" : s_showingAttentionIcon ? "TI CERCA" : "";
@@ -80,7 +118,7 @@ static void compact_update(Layer *layer, GContext *ctx) {
 
   graphics_context_set_fill_color(ctx,GColorBlack);
   graphics_fill_rect(ctx,GRect(0,0,2*cx,round?180:168),0,GCornerNone);
-  compact_header(ctx,cx,round,&tm,accent);
+  compact_header(ctx,cx,round,&tm,accent,active);
 
   // Keep the 120 px clock clear of the upper curve and entirely separate
   // from the actual LCD even when seconds and AM/PM are both requested.
@@ -112,6 +150,12 @@ static void compact_update(Layer *layer, GContext *ctx) {
     lcd_draw_runs(ctx,pet_lcd(),cx-16*scale,mid-8*scale,scale,false);
   }
 
+  // Reuse the free margin below the LCD. Never resize or move the pet when
+  // the sitter starts or ends. Chalk has room for only one clock suffix here.
+  const bool hearts=active && s_has_image && !*status && !s_detail[6] && s_prefs.info<2 &&
+    s_detail[1]<=4 && s_detail[2]<=4 && !(round && seconds && !h24);
+  const int extra=hearts && footer ? (round ? 26 : seconds && !h24 ? 56 : 34) : 0;
+  if (hearts) compact_hearts(ctx,cx-34-extra/2,round ? 156 : 154,!round && !footer);
   if (footer) {
     const char *period = h24 ? "" : tm.tm_hour < 12 ? "AM" : "PM";
     char line[24], tail[12];
@@ -124,9 +168,11 @@ static void compact_update(Layer *layer, GContext *ctx) {
       else if (!(s_motion.flags & MOTION_PAUSED)) status="CHIAMA";
     }
     snprintf(line,sizeof(line),"%s%s%s",status,*status && *tail ? "  " : "",tail);
+    GRect box=extra ? GRect(cx+34-extra/2+4,round?150:143,extra-4,23) :
+                      GRect(cx-(round?47:69),round?(tight?150:147):143,round?94:138,23);
     graphics_context_set_text_color(ctx,GColorWhite);
-    graphics_draw_text(ctx,line,fonts_get_system_font(tight ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(cx-(round?47:69),round?(tight?150:147):143,round?94:138,23),
+    graphics_draw_text(ctx,line,fonts_get_system_font(tight || (round && hearts) ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD),
+                       box,
                        GTextOverflowModeTrailingEllipsis,GTextAlignmentCenter,NULL);
   }
 }

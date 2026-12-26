@@ -21,6 +21,7 @@ static bool celebrate(void) {
 }
 
 #include "landscape.h"
+#include "lcd_symbols.h"
 
 static bool sky_panel(GContext *ctx,const struct tm *tm,int cx,int top,int h,int half,
                       bool sleeping,bool lcd[16][32]) {
@@ -68,12 +69,61 @@ static void details_panel(GContext *ctx,int cx,int top,int h,bool lcd[16][32],in
   }
 }
 
+// The fork's prongs merge at half size. Keep each prong exactly one pixel
+// wide and let the two utensils move in opposite directions.
+static void care_icon(GContext *ctx,int left,int top,uint8_t code,bool lifted) {
+  if (code==1 || code==2) {
+    int fork=top+(lifted?-2:1), knife=top+(lifted?1:-2);
+    for (int i=0;i<3;i++) block(ctx,left+1+2*i,fork,1,5,GColorWhite);
+    block(ctx,left+1,fork+4,5,2,GColorWhite);
+    block(ctx,left+2,fork+6,3,1,GColorWhite);
+    block(ctx,left+3,fork+7,2,7,GColorWhite);
+    block(ctx,left+10,knife,2,14,GColorWhite);
+    block(ctx,left+9,knife+1,1,7,GColorWhite);
+    block(ctx,left+8,knife+3,1,5,GColorWhite);
+    return;
+  }
+  // Reuse the 28 px silhouettes from Originale for the other actions.
+  static const uint8_t icon[]={0,0,0,2,4,3,1,6};
+  const uint32_t *mask=lcd_glyph[icon[code]];
+  if (lifted) top-=3;
+  for (int j=0;j<14;j++) {
+    uint32_t bits=mask[2*j] | mask[2*j+1];
+    int start=-1;
+    for (int i=0;i<=14;i++,bits>>=2) {
+      if (bits&3) {
+        if (start<0) start=i;
+      } else if (start>=0) {
+        block(ctx,left+start,top+j,i-start,1,GColorWhite);
+        start=-1;
+      }
+    }
+  }
+}
+
+static void care_notice(GContext *ctx,int cx,int y,uint8_t code,int second) {
+  if (code==SITTER_WARNING) {
+    label(ctx,sitter_label(code),GColorFromHEX(0xFFAA00),GRect(cx-53,y,106,24),GTextAlignmentCenter);
+    return;
+  }
+  const int half=code<=3 ? 26 : 36;
+  care_icon(ctx,cx-half-17,y+6,code,sitter_lifted(second));
+  label(ctx,sitter_label(code),GColorWhite,GRect(cx-half,y,half*2,24),GTextAlignmentCenter);
+  GColor highlight=GColorFromHEX(0x55FFAA);
+  int x=cx+half+2;
+  for (int i=0;i<4;i++) block(ctx,x+i,y+13+i,3,3,highlight);
+  for (int i=0;i<8;i++) block(ctx,x+3+i,y+16-i,3,3,highlight);
+}
+
 static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,bool paused,
                          bool attention,bool seconds,bool clock24,const struct tm *tm,bool peek) {
   bool valid = s_detail[0] == 1;
   int flags=valid?s_detail[5]:0;
   int need=valid?s_detail[6]:0;
-  int eta=pair16(s_detail+9), shift=pair16(s_detail+11);
+  int eta=pair16(s_detail+9);
+  bool shift=sitter_peek();
+  uint8_t notice=sitter_notice();
+  bool receipt=false;
   static const char *const needs[]={"","MEDICINA","LUCE OFF","HO FAME","GIOCHIAMO?","DISCIPLINA","PULIZIA","TI CERCA"};
   char text[24];
   const char *msg = NULL;
@@ -88,6 +138,11 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   else if (flags&64) msg="UOVO";
   else if (need>0 && need<8) msg=needs[need];
   else if (attention) msg="TI CERCA";
+  else if (notice && s_prefs.info!=3 && (notice==SITTER_WARNING || s_prefs.info!=2)) receipt=true;
+  else if (shift) {
+    sitter_time(text,sizeof(text),tm,false);
+    msg=text;
+  }
   else if (peek) msg=NULL;
   else if (s_prefs.info==2) msg="";
   else if (s_prefs.info==1 && valid && s_detail[1]<=4 && s_detail[2]<=4) msg=NULL;
@@ -100,18 +155,13 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   } else if (valid && eta>0 && eta<=120) {
     snprintf(text,sizeof(text),"CRESCE ~%dm",eta);
     msg=text;
-  } else if (flags&4) {
-    if (shift<1440) {
-      int end = (tm->tm_hour*60+tm->tm_min+shift)%1440;
-      snprintf(text,sizeof(text),"TATA %02d:%02d",end/60,end%60);
-      msg=text;
-    } else msg="TATA";
   } else if (!valid || s_detail[1]>4 || s_detail[2]>4) msg="BEEPLET";
-  if (configured && !peek && s_prefs.info==3 && !stale && !(flags&128)) msg="";
+  if (configured && !peek && !shift && s_prefs.info==3 && !stale && !(flags&128)) msg="";
   if (stale || attention || need || (flags&128)) ink=GColorFromHEX(0xFFAA00);
   bool tail=seconds || !clock24;
   int width=tail?106:144, left=cx-(tail?78:72);
-  if (msg) label(ctx,msg,ink,GRect(left,y,width,24),GTextAlignmentCenter);
+  if (receipt) care_notice(ctx,left+width/2,y,notice,tm->tm_sec);
+  else if (msg) label(ctx,msg,ink,GRect(left,y,width,24),GTextAlignmentCenter);
   else {
     int x=left+width/2;
     hearts(ctx,x-53,y+9,s_detail[1],GColorFromHEX(0xFFFF55),GColorDarkGray);

@@ -191,6 +191,7 @@
       <span>Uno sguardo ai bisogni<small>Con un colpetto al polso vedi i bisogni per 5 secondi. In Living World età e peso prendono il posto della data. I cuori gialli indicano sazietà, quelli rosa felicità. Gli avvisi hanno la precedenza.</small></span>
       <input type="checkbox" role="switch" id="SecondLook">
     </label>
+    <p>Lo scudo con il cuore indica che la tata è attiva. Un colpetto al polso mostra la fine del turno per 5 secondi. La spunta conferma una cura automatica. Negli ultimi 5 minuti appare un punto esclamativo.</p>
   </section>
   <div data-modern hidden>
     <h2>Avvisi e vibrazioni</h2>
@@ -524,12 +525,26 @@ function preview(look) {
     const day = (look.DateLanguage ? ['SUN','MON','TUE','WED','THU','FRI','SAT'] : ['DOM','LUN','MAR','MER','GIO','VEN','SAB'])[date.getDay()];
     const month = (look.DateLanguage ? ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'] : ['GEN','FEB','MAR','APR','MAG','GIU','LUG','AGO','SET','OTT','NOV','DIC'])[date.getMonth()];
     const n=date.getDate(), d=two(n), m=two(date.getMonth()+1);
-    const title=[day+' '+n+' '+month,n+' '+month,day+' '+n,d+'/'+m,m+'/'+d,'',day+' '+d+'/'+m,d+'.'+m+'.'+two(date.getFullYear()%100)][look.DateView||0];
+    let title=[day+' '+n+' '+month,n+' '+month,day+' '+n,d+'/'+m,m+'/'+d,'',day+' '+d+'/'+m,d+'.'+m+'.'+two(date.getFullYear()%100)][look.DateView||0];
     const icon=look.BatteryView<2, count=look.BatteryView===0 || look.BatteryView===2;
     const iconW=modern?21:16, countW=modern?38:29;
     const bw=(icon?iconW:0)+(count?countW:0)+(icon&&count?3:0);
-    if (title) text(title,bw?cx-inset:cx,header,color,modern?(round?11:13):10,bw?'left':'center');
-    const end=title?cx+inset:cx+bw/2;
+    const shield=stats && stats.sitter;
+    const used=bw+(shield?15:0), space=2*inset-used;
+    if (space<64 && title.length>8) title=look.DateView===6?d+'/'+m:n+' '+month;
+    if (title) text(title,used?cx-inset:cx,header,color,Math.min(modern?(round?11:13):10,Math.floor(space/(.61*title.length))),used?'left':'center');
+    const end=title?cx+inset:cx+Math.floor(used/2);
+    if (shield) {
+      const x=end-used+1, y=header-6;
+      const ink=modern || round || platform==='basalt' ? (stats.ending?'#ffaa00':'#55ffaa') : 'white';
+      [4,8,12,12,12,12,12,12,10,8,6,4,2].forEach((w,i)=>rect(x+6-w/2,y+i,w,1,ink));
+      if (stats.ending) {
+        rect(x+5,y+2,2,5,'black');rect(x+5,y+8,2,2,'black');
+      } else {
+        rect(x+3,y+4,2,2,'black');rect(x+7,y+4,2,2,'black');rect(x+3,y+5,6,2,'black');
+        rect(x+4,y+7,4,1,'black');rect(x+5,y+8,2,1,'black');
+      }
+    }
     if (icon) {
       const start=end-iconW, bar=iconW-6;
       rect(start,header-5,iconW-2,11,'white'); rect(start+2,header-3,bar,7,'#000');
@@ -591,7 +606,18 @@ function preview(look) {
     ctx.fillStyle=color?'#aaffaa':'white';
     ctx.fill();
     pet(Math.floor((top+bottom)/2),scale,'black');
-    if(line) text(line,cx,round?161:156,'white',round&&flag&&tail?10:12);
+    const hearts=stats && stats.sitter && !flag && !stats.need && !(round && seconds && h12);
+    const extra=hearts && tail ? (round?26:seconds&&h12?56:34):0;
+    if (hearts) [stats.food,stats.joy].forEach((level,r)=>{
+      const paper=!round && !line;
+      const ink=color?(paper?(r?'#aa0055':'#aa5500'):(r?'#ff55aa':'#ffff55')):paper?'black':'white';
+      for (let j=0;j<4;j++) {
+        const x=cx-34-extra/2+38*r+8*j,y=round?156:154;
+        if (j>=level) {rect(x+1,y+2,4,1,ink);continue;}
+        rect(x,y,2,1,ink);rect(x+4,y,2,1,ink);rect(x,y+1,6,2,ink);rect(x+1,y+3,4,1,ink);rect(x+2,y+4,2,1,ink);
+      }
+    });
+    if(line) text(line,cx+(extra?36:0),round?161:156,'white',round&&((flag&&tail)||extra)?10:12);
     return;
   }
   const header=round?28:14;
