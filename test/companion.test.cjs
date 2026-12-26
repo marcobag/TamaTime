@@ -16,7 +16,7 @@ const bundle = process.env.PBW_PATH && require('node:child_process').execFileSyn
   ['-p', path.resolve(process.env.PBW_PATH), 'pebble-js-app.js'], {encoding: 'utf8'});
 
 // Exercise the same Clay package loaded by the SDK. No live Pebble or server.
-function phone(saved = valid, rejectPower = false) {
+function phone(saved = valid, rejectPower = false, platform = 'emery') {
   const handlers = {}, sent = [], pending = [], requests = [], timers = [], logs = [], urls = [];
   const store = new Map([['TAMATIME_LINK', JSON.stringify(saved)]]);
   const keys = { RequestState: 10007, Draws: 10014 };
@@ -48,7 +48,7 @@ function phone(saved = valid, rejectPower = false) {
     setTimeout(fn) { timers.push(fn); },
     Date: class extends Date { static now() { return now; } },
     Pebble: {
-      getActiveWatchInfo() { return {platform:'emery'}; },
+      getActiveWatchInfo() { return {platform}; },
       subscribeToSource(c) {
         assert.equal(c.item,'location');
         c.onData({instances:[{properties:{ condition_code:{shortText:{text:'light_rain'}} }}]});
@@ -81,6 +81,11 @@ function phone(saved = valid, rejectPower = false) {
   emit('ready');
   return {
     sent, requests, timers, logs, urls, emit, pending, store,
+    config(data) {
+      let result;
+      emit('configmessage', {data, respond(out) { result = structuredClone(out); }});
+      return result;
+    },
     ack() { pending.shift()[0](); },
     nack() { pending.shift()[1](); },
     request(time = 60000, payload = {RequestState: 1}) {
@@ -97,12 +102,12 @@ function phone(saved = valid, rejectPower = false) {
 
 test('new install starts in wrist mode, no request before setup, Clay choices persist', () => {
   const p = phone(null);
-  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 0, MotionMode: 0, UseSeconds: 0, SwapScreens: 0, Studio: 1}]);
+  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 0, MotionMode: 0, UseSeconds: 0, SwapScreens: 0, Studio: 1, DialPrefs: 0}]);
   p.ack();
   p.request();
   assert.equal(p.requests.length, 0);
   p.save({APIServerUrl: URL_BASE + '/', MotionMode: '1', UseSeconds: true, SwapScreens: true});
-  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 1, SwapScreens: 1, Studio: 1});
+  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 1, SwapScreens: 1, Studio: 1, DialPrefs: 0});
   assert.equal(p.requests.length, 1);
   p.ack();
   p.save({PebbleID: '', MotionMode: '2'}, false);
@@ -178,7 +183,7 @@ test('watch activity rides one minute fetch, supports named and numeric keys and
 
 test('Beeplet restores the 4.0 connection, full-time motion and Living World on startup', () => {
   const p = phone({...valid, MotionMode: 1, Style: 2, SecondLook: true, SwapScreens: true, PowerHistory: false});
-  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 0, SwapScreens: 1, Studio: 2}]);
+  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 0, SwapScreens: 1, Studio: 2, DialPrefs: 0}]);
   assert.equal(p.requests.length, 1);
   assert.equal(p.requests[0].url, URL_BASE + '/state');
   assert.equal(p.requests[0].headers['x-pebble-id'], ID);
@@ -190,7 +195,7 @@ test('light mode and privacy settings survive upgrade, restart and older config 
   const p = phone();
   p.ack();
   p.save({PebbleID: '', MotionMode: '3', Studio: false, PowerHistory: false});
-  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 3, UseSeconds: 0, SwapScreens: 0, Studio: 0});
+  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 3, UseSeconds: 0, SwapScreens: 0, Studio: 0, DialPrefs: 0});
   p.ack();
   p.save({PebbleID: '', MotionMode: '3'});
   assert.equal(p.requests.length, 1);
@@ -364,4 +369,110 @@ test('v4 instant preferences and opt-in weather merge into the existing minute r
   assert.equal(msg({type:'connect',APIServerUrl:'https://other.invalid/watchface',PebbleID:''}).ok,false);
   assert.equal(msg({type:'connect',APIServerUrl:URL_BASE,PebbleID:''}).ok,true);
   assert.equal(p.requests.length,2);
+});
+
+test('each dial preference occupies only its assigned bits and resets to zero', () => {
+  const cases = [
+    ['BatteryView', 0, 3, 0], ['DateView', 0, 7, 2], ['ClockFormat', 0, 2, 5],
+    ['LeadingZero', true, false, 7], ['Accent', 0, 5, 8], ['InfoView', 0, 3, 11],
+    ['PetVibration', true, false, 13], ['DateLanguage', 0, 1, 14],
+    ['DisconnectView', 0, 2, 15], ['DisconnectVibe', false, true, 17],
+    ['HourlyVibe', false, true, 18], ['QuietIcon', false, true, 19], ['LowPower', false, true, 20]
+  ];
+  for (const model of ['emery', 'gabbro']) {
+    const p = phone(valid, false, model);
+    const defaults = p.config({type:'load'});
+    assert.equal(p.sent[0].DialPrefs, 0);
+    p.ack();
+    for (const [key, initial, last, shift] of cases) {
+      assert.equal(defaults[key], initial, key);
+      const values = typeof last === 'boolean' ? [last] : Array.from({length:last}, (_,i)=>i+1);
+      for (const value of [...values, initial]) {
+        assert.equal(p.config({type:'look', [key]:value}).ok, true);
+        const bits = typeof value === 'boolean' ? +(value !== initial) : value;
+        assert.equal(p.sent.at(-1).DialPrefs, bits << shift, key);
+        assert.equal(p.config({type:'load'})[key], value);
+        p.ack();
+      }
+    }
+    assert.equal(p.requests.length, 1);
+    assert.equal(p.timers.length, 0);
+  }
+});
+
+test('legacy Clay, live settings and restarts preserve preferences and never change credentials through display edits', () => {
+  const p = phone({...valid, Style:2, PowerHistory:false, MotionMode:4});
+  p.ack();
+  p.emit('showConfiguration');
+  for (const phrase of ['Solo icona', 'Solo percentuale', 'Nascosta', 'SAB 26/12', '24 ore', 'Lilla',
+    'Vibra a ogni ora', 'Aspetto e avvisi']) assert.ok(p.urls[0].includes(phrase), phrase);
+  assert.ok(!p.urls[0].includes(ID));
+  const prefs = {BatteryView:3, DateView:6, ClockFormat:1, LeadingZero:false, Accent:4, InfoView:2,
+    PetVibration:false, DateLanguage:1, DisconnectView:2, DisconnectVibe:true, HourlyVibe:true,
+    QuietIcon:true, LowPower:true};
+  const expected = 3 | (6<<2) | (1<<5) | (1<<7) | (4<<8) | (2<<11) | (1<<13) |
+    (1<<14) | (2<<15) | (1<<17) | (1<<18) | (1<<19) | (1<<20);
+  assert.equal(p.config({type:'look', ...prefs, APIServerUrl:'https://other.invalid/watchface',
+    PebbleID:'replacement-id', DialPrefs:-1}).ok, true);
+  assert.deepEqual(p.sent.at(-1), {JSReady:1, Configured:1, MotionMode:4, UseSeconds:0,
+    SwapScreens:0, Studio:2, DialPrefs:expected});
+  p.ack();
+  const view = p.config({type:'load'});
+  assert.equal(view.PowerHistory, false);
+  assert.equal(view.hasId, true);
+  assert.equal(view.APIServerUrl, URL_BASE);
+  assert.ok(!JSON.stringify(view).includes(ID));
+  for (const [k,v] of Object.entries(prefs)) assert.equal(view[k], v);
+  p.save({PebbleID:'', BatteryView:'1', DateView:'7', LeadingZero:true, Accent:'5', MotionMode:'4'});
+  const changed = (expected & ~(3 | 28 | 128 | (7<<8))) | 1 | (7<<2) | (5<<8);
+  assert.equal(p.sent.at(-1).DialPrefs, changed);
+  p.ack();
+  p.save({PebbleID:'', MotionMode:'4'});
+  assert.equal(p.sent.at(-1).DialPrefs, changed);
+  p.ack();
+  assert.equal(p.config({type:'connect', APIServerUrl:URL_BASE, PebbleID:''}).ok, true);
+  assert.equal(p.sent.at(-1).DialPrefs, changed);
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.timers.length, 0);
+  const saved = JSON.parse(p.store.get('TAMATIME_LINK'));
+  assert.equal(saved.PebbleID, ID);
+  assert.equal(saved.PowerHistory, false);
+  const restarted = phone(saved, false, 'gabbro');
+  assert.equal(restarted.sent[0].DialPrefs, changed);
+  assert.equal(restarted.requests[0].headers['x-pebble-id'], ID);
+  assert.ok(!JSON.stringify(restarted.sent).includes(ID));
+});
+
+test('invalid dial fields cannot spill into adjacent options or enable extra vibrations', () => {
+  const huge = '7'.repeat(100000);
+  const invalid = {BatteryView:-1, DateView:8, ClockFormat:3, Accent:6, InfoView:4, DateLanguage:2, DisconnectView:3,
+    LeadingZero:'false', PetVibration:0, LowPower:1, DisconnectVibe:'true', HourlyVibe:{}, QuietIcon:[true]};
+  const p = phone({...valid, ...invalid, DialPrefs:0xffffffff});
+  assert.equal(p.sent[0].DialPrefs, 0);
+  p.ack();
+  for (const v of [huge, 2**40+1, 1.5, '2', '1e0', NaN, Infinity, null, true, [1], {}]) {
+    assert.equal(p.config({type:'look', ...invalid, BatteryView:v, DateView:v, Accent:v}).ok,true);
+    assert.equal(p.sent.at(-1).DialPrefs, 0);
+    p.ack();
+  }
+  p.save({...invalid, BatteryView:'01', Accent:huge, DateView:['1']});
+  assert.equal(p.sent.at(-1).DialPrefs, 0);
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.timers.length, 0);
+});
+
+test('legacy watches keep their existing settings packet and preserve modern preferences for later', () => {
+  const p = phone({...valid, BatteryView:2, LowPower:true}, false, 'flint');
+  assert.equal('DialPrefs' in p.sent[0], false);
+  p.ack();
+  assert.equal('BatteryView' in p.config({type:'load'}), false);
+  p.emit('showConfiguration');
+  assert.ok(!p.urls[0].includes('Aspetto e avvisi'));
+  p.config({type:'look', BatteryView:3, LowPower:false, MotionMode:1});
+  assert.equal('DialPrefs' in p.sent.at(-1), false);
+  p.ack();
+  p.save({BatteryView:'3', LowPower:false});
+  assert.equal('DialPrefs' in p.sent.at(-1), false);
+  const next = phone(JSON.parse(p.store.get('TAMATIME_LINK')));
+  assert.equal(next.sent[0].DialPrefs, (1<<20) | 2);
 });

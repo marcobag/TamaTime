@@ -35,25 +35,21 @@ static void label(GContext *ctx, const char *text, GColor ink, GRect box, GTextA
                      GTextOverflowModeTrailingEllipsis, align, NULL);
 }
 
+#include "header.h"
 #include "world.h"
 
 static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd[16][32],
                         BatteryChargeState p, int mode, bool large, bool seconds,
                         bool configured, bool stale, bool attention, bool paused, bool has_image) {
-  static const char *const days[] = {"DOM","LUN","MAR","MER","GIO","VEN","SAB"};
-  static const char *const months[] = {"GEN","FEB","MAR","APR","MAG","GIU",
-                                       "LUG","AGO","SET","OTT","NOV","DIC"};
   (void)mode;
   const int cx = view.origin.x + view.size.w/2;
   const int top = view.origin.y;
   const int height = view.size.h;
   const bool compact = height < 211;
-  const GColor mint = GColorFromHEX(0x55FFAA);
-  const GColor amber = GColorFromHEX(0xFFAA00);
+  const GColor mint = dial_accent();
   const GColor panel = GColorFromHEX(0xAAFFAA);
   const GColor ink = GColorBlack;
-  const bool low = !p.is_plugged && !p.is_charging && p.charge_percent <= 10;
-  const bool clock24 = clock_is_24h_style();
+  const bool clock24 = dial_24h(s_prefs,clock_is_24h_style());
   graphics_context_set_fill_color(ctx, ink);
   graphics_fill_rect(ctx, view, 0, GCornerNone);
 #ifdef PBL_PLATFORM_GABBRO
@@ -71,27 +67,7 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   const int header = top + (compact ? -3 : 1), inset = 90, footer = top + height - 27;
 #endif
 
-  char text[24];
-  snprintf(text, sizeof(text), "%s %d %s", days[tm->tm_wday], tm->tm_mday, months[tm->tm_mon]);
-  label(ctx, text, mint, GRect(cx-inset,header,91,24), GTextAlignmentLeft);
-  int bx = cx+inset-21, by = header+9;
-  GColor power = low ? amber : GColorWhite;
-  snprintf(text, sizeof(text), "%d%%", (int)p.charge_percent);
-  label(ctx, text, power, GRect(bx-46,header,41,24), GTextAlignmentRight);
-  graphics_context_set_fill_color(ctx, power);
-  graphics_fill_rect(ctx, GRect(bx,by,19,11), 2, GCornersAll);
-  graphics_fill_rect(ctx, GRect(bx+19,by+3,2,5), 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, ink);
-  graphics_fill_rect(ctx, GRect(bx+2,by+2,15,7), 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, p.is_charging || p.is_plugged ? mint : power);
-  if (p.is_charging) {
-    graphics_fill_rect(ctx, GRect(bx+8,by+2,3,7), 0, GCornerNone);
-    graphics_fill_rect(ctx, GRect(bx+5,by+4,9,3), 0, GCornerNone);
-  } else if (p.charge_percent) {
-    int width = (15*p.charge_percent+99)/100;
-    graphics_fill_rect(ctx, GRect(bx+2,by+2,width,7), 0, GCornerNone);
-  }
-
+  dial_header(ctx,cx,header,inset,tm,p,configured,stale,mint);
   int scale = large ? 5 : 4;
   if (compact) scale = height >= 186 ? 4 : 3;
   const int room = footer-header-26;
@@ -105,13 +81,14 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   const int y = header+26+gap, py = y+10*ch+gap+3;
   const int hour = clock24 ? tm->tm_hour : ((tm->tm_hour+11)%12)+1;
   graphics_context_set_fill_color(ctx, GColorWhite);
-  numeral(ctx,hour/10,cx-15*cw,y,cw,ch);
-  numeral(ctx,hour%10,cx-8*cw,y,cw,ch);
-  numeral(ctx,tm->tm_min/10,cx+2*cw,y,cw,ch);
-  numeral(ctx,tm->tm_min%10,cx+9*cw,y,cw,ch);
+  int dial_x=cx-(hour<10 && !s_prefs.leading_zero ? 7*cw/2 : 0);
+  if (hour>=10 || s_prefs.leading_zero) numeral(ctx,hour/10,dial_x-15*cw,y,cw,ch);
+  numeral(ctx,hour%10,dial_x-8*cw,y,cw,ch);
+  numeral(ctx,tm->tm_min/10,dial_x+2*cw,y,cw,ch);
+  numeral(ctx,tm->tm_min%10,dial_x+9*cw,y,cw,ch);
   graphics_context_set_fill_color(ctx, mint);
   for (int i=0; i<2; ++i)
-    graphics_fill_rect(ctx, GRect(cx-cw+1,y+(2+4*i)*ch,2*cw-2,2*ch-1), 2, GCornersAll);
+    graphics_fill_rect(ctx, GRect(dial_x-cw+1,y+(2+4*i)*ch,2*cw-2,2*ch-1), 2, GCornersAll);
 
   // The face is an LCD viewer only. Draw the confirmed 32 x 16 image intact.
   const int half = 91;

@@ -1,4 +1,5 @@
 #include <pebble.h>
+#include "lcd_symbols.h"
 
 // Only display fields and a short-lived UI ticket cross AppMessage.
 // The phone owns the actual server revision and private ID.
@@ -18,10 +19,8 @@ static const char *const statuses[] = {
 };
 static const uint8_t icons[][8] = {
   { 0x3c,0x42,0x81,0x05,0x07,0x80,0x42,0x3c }, // refresh
-  { 0x14,0x28,0x14,0x00,0xff,0x7e,0x3c,0x18 }, // bowl
-  { 0x00,0x7e,0xff,0xbb,0x13,0xbb,0xc3,0x00 }, // controller
-  { 0x10,0x10,0x38,0xfe,0x38,0x12,0x17,0x02 }, // sparkle
-  { 0x18,0x18,0x18,0xff,0xff,0x18,0x18,0x18 }, // medicine
+  // The four care actions share the watchface's LCD paths instead.
+  {0}, {0}, {0}, {0},
   { 0x18,0x3c,0x7e,0xff,0x42,0x5a,0x5a,0x7e }, // home
   { 0x18,0x24,0x42,0x81,0xa5,0x99,0x42,0x3c }, // TE4P
   { 0x00,0x66,0xff,0xff,0xff,0x7e,0x3c,0x18 }, // heart
@@ -154,6 +153,11 @@ static void text(GContext *ctx, const char *content, const char *font, int x, in
 }
 
 static void icon(GContext *ctx, int index, int x, int y, int size, GColor color) {
+  if (index >= MEAL && index <= MEDICINE) {
+    const int offset = 4*size - LCD_GLYPH_SIZE/2;
+    lcd_symbol(ctx, index-MEAL, x+offset, y+offset, color);
+    return;
+  }
   graphics_context_set_fill_color(ctx,color);
   for (int j = 0; j < 8; j++)
     for (int i = 0; i < 8; i++)

@@ -4,8 +4,11 @@ var Clay = require('@rebble/clay');
 var configuration = require('./config');
 var messageKeys = require('message_keys');
 var SETTINGS = 'TAMATIME_LINK';
+var dial = configuration.dial;
 var options = loadOptions();
-var clay = new Clay(configuration(options), validateForm, { autoHandleEvents: false });
+// Clay registers component types at construction. The watch model may only
+// be known at showConfiguration, when unsupported controls are omitted.
+var clay = new Clay(configuration(options, true), validateForm, { autoHandleEvents: false });
 var activeRequest = null;
 var lastRequest = 0;
 var sending = null;
@@ -14,10 +17,40 @@ var pendingOptions = false;
 var clearPrevious = false;
 var revision = 0;
 var lastLCD = null;
+// Preview data is local, ephemeral and independent of server-side telemetry.
+var previewPower = null, previewPet = null;
 var skySource = null, sky = null, skyVersion = 0;
 
 function platform() {
   try { return Pebble.getActiveWatchInfo().platform; } catch (e) { return ''; }
+}
+
+function modernDial() {
+  var model = platform();
+  return model === 'emery' || model === 'gabbro';
+}
+
+function dialSettings(input) {
+  var result = {};
+  dial.forEach(function (field) {
+    var value = input[field.key];
+    if (field.choices) {
+      result[field.key] = typeof value === 'number' && value >= 0 &&
+        value < field.choices.length && Math.floor(value) === value ? value : 0;
+    } else result[field.key] = typeof value === 'boolean' ? value : field.initial;
+  });
+  return result;
+}
+
+// Each toggle stores its difference from the default, so old installations
+// and explicit resets both produce an all-zero word. Inputs are sanitized.
+function dialWord(settings) {
+  var word = 0;
+  dial.forEach(function (field) {
+    var value = settings[field.key];
+    word |= (field.choices ? value : +(value !== field.initial)) << field.bit;
+  });
+  return word >>> 0;
 }
 
 // Weather stays on the phone and watch. Reuse the first Pebble weather
@@ -99,13 +132,13 @@ function clean(input) {
     id = '';
   }
   var mode = Number(input.MotionMode);
-  return {
+  return Object.assign(dialSettings(input), {
     APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 || mode === 3 || mode === 4 ? mode : 0,
     UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
     Style: input.Style === 2 ? 2 : input.Style === 0 || (input.Style === undefined && input.Studio === false) ? 0 : 1,
     SecondLook: input.SecondLook !== false, Weather: input.Weather === true,
     PowerHistory: input.PowerHistory === undefined || input.PowerHistory === true
-  };
+  });
 }
 
 function loadOptions() {
@@ -137,6 +170,7 @@ function flush() {
       MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens,
       Studio: options.Style | (options.SecondLook ? 0 : 4)
     };
+    if (modernDial()) payload.DialPrefs = dialWord(options);
   } else {
     payload = pendingImage;
     pendingImage = null;
@@ -189,6 +223,10 @@ function screenMessage(data) {
     var value = { MotionData: data.motion };
     lastLCD = data.motion.slice(4, 68);
     if (bytes(data.context, 13, 13) && data.context[0] === 1) value.ContextData = data.context;
+    previewPet = value.ContextData && !(value.ContextData[5] & 0xE8) &&
+      !(data.motion[1]&6) && value.ContextData[1]<=4 && value.ContextData[2]<=4 ?
+      { at: Date.now(), food: value.ContextData[1], joy: value.ContextData[2],
+        need: value.ContextData[6], call: !!(data.motion[1]&1) } : null;
     if (options.Style === 2) value.WeatherData = weatherBytes();
     return value;
   }
@@ -204,7 +242,7 @@ function screenMessage(data) {
 // Decode only the versioned payload in a watch-initiated minute request.
 // Legacy RequestState=1, startup and configuration fetches carry no sample.
 function powerHeader(data) {
-  if (!data || !options.PowerHistory) return null;
+  if (!data) return null;
   var word = 'RequestState' in data ? data.RequestState : data[messageKeys.RequestState];
   var draws = 'Draws' in data ? data.Draws : data[messageKeys.Draws];
   var v2 = (word >>> 28) === 6;
@@ -216,6 +254,8 @@ function powerHeader(data) {
   if (percent > 100 || model < 1 || model > 7 || steps > 159) return null;
   var style = (word >>> 25) & 3, mode = (word >>> 9) & 3;
   if (style > 2 || (v2 && (word & 0x8000000) && mode)) return null;
+  previewPower = {percent: percent, external: !!(word & 384), at: Date.now()};
+  if (!options.PowerHistory) return null;
   if (v2 && (word & 0x8000000)) mode = 4;
   return [v2 ? 2 : 1, percent, (word >>> 7) & 1, (word >>> 8) & 1, mode,
     (word >>> 11) & 1, model, steps, (word >>> 24) & 1, style, draws].join(',');
@@ -283,7 +323,7 @@ Pebble.addEventListener('appmessage', function (event) {
 });
 
 Pebble.addEventListener('showConfiguration', function () {
-  clay.config = configuration(options);
+  clay.config = configuration(options, modernDial());
   clay.meta.accountToken = clay.meta.watchToken = '';
   Pebble.openURL(clay.generateUrl());
 });
@@ -299,14 +339,24 @@ Pebble.addEventListener('webviewclosed', function (event) {
     var url = fields.APIServerUrl.value.trim().replace(/\/+$/, '');
     var id = fields.PebbleID.value.trim();
     if (!id && url === options.APIServerUrl) id = options.PebbleID;
-    next = clean({
+    var updated = dialSettings(options);
+    if (modernDial()) dial.forEach(function (field) {
+      var item = fields[field.key];
+      if (!item) return;
+      var value = item.value;
+      // Clay select values are strings. Do not coerce arrays, booleans or
+      // unbounded numeric text into preference bits.
+      if (field.choices && typeof value === 'string' && /^[0-9]$/.test(value)) value = +value;
+      updated[field.key] = value;
+    });
+    next = clean(Object.assign(updated, {
       APIServerUrl: url, PebbleID: id, MotionMode: fields.MotionMode.value,
       UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value,
       Style: fields.Style ? +fields.Style.value : fields.Studio ? +fields.Studio.value : options.Style,
       SecondLook: fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
       Weather: fields.Weather ? fields.Weather.value === true : options.Weather,
       PowerHistory: fields.PowerHistory ? fields.PowerHistory.value === true : options.PowerHistory
-    });
+    }));
     if (url && !next.APIServerUrl) return;
     localStorage.setItem(SETTINGS, JSON.stringify(next));
   } catch (e) {
@@ -320,7 +370,7 @@ function applySettings(next) {
   var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
   if (changed) {
     clearPrevious = !!(options.APIServerUrl && next.APIServerUrl);
-    pendingImage = lastLCD = null;
+    pendingImage = lastLCD = previewPet = previewPower = null;
     cancelRequest();
     lastRequest = 0;
   }
@@ -337,10 +387,13 @@ function applySettings(next) {
 Pebble.addEventListener('configmessage', function (e) {
   var m = e.data || {}, next, id, url;
   if (m.type === 'load') {
-    e.respond({APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID,
+    e.respond(Object.assign(modernDial() ? dialSettings(options) : {}, {
+      APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID,
       Style: options.Style, MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
       SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory, SecondLook: options.SecondLook,
-      Weather: options.Weather, platform: platform(), lcd: lastLCD});
+      Weather: options.Weather, platform: platform(), lcd: lastLCD,
+      power: previewPower && Date.now()-previewPower.at<125000 ? previewPower : null,
+      pet: previewPet && Date.now()-previewPet.at<125000 ? previewPet : null}));
     return;
   }
   try {
@@ -351,10 +404,15 @@ Pebble.addEventListener('configmessage', function (e) {
       next = clean(Object.assign({}, options, {APIServerUrl: url, PebbleID: id}));
       if (url && !next.APIServerUrl) throw Error();
     } else if (m.type === 'look') {
-      next = clean(Object.assign({}, options, {
-        Style: +m.Style, MotionMode: +m.MotionMode, UseSeconds: m.UseSeconds,
-        SwapScreens: m.SwapScreens, PowerHistory: m.PowerHistory, SecondLook: m.SecondLook, Weather: m.Weather
-      }));
+      // Older settings pages only know a subset of the fields. Apply an
+      // explicit allowlist to keep omitted options and credentials intact.
+      var changes = Object.assign({}, options);
+      var keys = ['Style', 'MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory', 'SecondLook', 'Weather'];
+      if (modernDial()) dial.forEach(function (field) { keys.push(field.key); });
+      keys.forEach(function (key) {
+        if (Object.prototype.hasOwnProperty.call(m, key)) changes[key] = m[key];
+      });
+      next = clean(changes);
     } else throw Error();
     localStorage.setItem(SETTINGS, JSON.stringify(next));
     applySettings(next);

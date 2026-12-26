@@ -7,14 +7,14 @@
 #define VRAM_SIZE 77
 #define BYTES_PER_LINE 32
 #define BITS_PER_BYTE 8
-enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY, LOOK_KEY };
+enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY, LOOK_KEY, DIAL_KEY };
 enum { ON_GESTURE, ALWAYS, STILL, ON_LIGHT, AUTO };
 enum { GLANCE_MS = 4000, EXPIRE_MS = 125000 };
 
 static Window *s_main_window;
 static BitmapLayer *s_background_layer;
-static Layer *s_screen_layer, *s_small_screen_layer, *s_icons_layer;
-static GBitmap *s_bitmap_bg, *s_bitmap_icon8;
+static Layer *s_screen_layer, *s_small_screen_layer;
+static GBitmap *s_bitmap_bg;
 static TimeUnits time_units;
 static bool s_showingAttentionIcon, s_configured, s_swap;
 static bool s_time_on_big_screen = true;
@@ -31,6 +31,11 @@ static uint16_t s_draws;
 static BatteryChargeState s_power;
 #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
 #define HAS_STUDIO
+#include "dial_prefs.h"
+static DialPrefs s_prefs;
+static bool s_seconds_requested, s_phone_connected;
+static AppTimer *s_lost_timer;
+static time_t s_last_short_vibe;
 static uint8_t s_studio;
 static bool s_has_image, s_look;
 static AppTimer *s_detail_timer;
@@ -39,6 +44,9 @@ static time_t s_last_look, s_celebrate, s_sky_at;
 static bool s_was_alive;
 static Layer *s_dial;
 static void select_layout(void);
+#else
+static Layer *s_icons_layer;
+static GBitmap *s_bitmap_icon8;
 #endif
 #if defined(HAS_STUDIO) || defined(PBL_PLATFORM_FLINT) || defined(TEST_BACKLIGHT)
 #define HAS_LIGHT
@@ -66,12 +74,10 @@ static uint8_t supported_mode(uint8_t mode) {
 
 static void refresh_status(void) {
 #ifdef HAS_STUDIO
-  if (s_studio) {
-    layer_mark_dirty(s_dial);
-    return;
-  }
-#endif
+  layer_mark_dirty(s_dial);
+#else
   layer_mark_dirty(s_icons_layer);
+#endif
 }
 
 static void requestStateFromServer(void);
@@ -84,12 +90,10 @@ static bool (*pet_lcd(void))[LCD_WIDTH] {
 
 static void refresh_pet(void) {
 #ifdef HAS_STUDIO
-  if (s_studio) {
-    layer_mark_dirty(s_dial);
-    return;
-  }
-#endif
+  layer_mark_dirty(s_dial);
+#else
   layer_mark_dirty(s_time_on_big_screen ? s_small_screen_layer : s_screen_layer);
+#endif
 }
 
 static void refresh_clock(void) {
@@ -101,8 +105,70 @@ static void cancel_timer(AppTimer **timer) {
   *timer = NULL;
 }
 
+#ifdef HAS_STUDIO
+static TimeUnits effective_tick(void) {
+  return dial_seconds(s_prefs, s_seconds_requested, s_power.charge_percent,
+                      s_power.is_charging || s_power.is_plugged) ? SECOND_UNIT : MINUTE_UNIT;
+}
+
+static void update_tick(void) {
+  TimeUnits next=effective_tick();
+  if (next==time_units) return;
+  tick_timer_service_unsubscribe();
+  time_units=next;
+  tick_timer_service_subscribe(next,tick_handler);
+}
+
+// Optional signals use system events and an existing minute boundary. Only a
+// genuine loss arms a single delayed check, cancelled on reconnection.
+static void short_signal(void) {
+  time_t now=time(NULL);
+  if (!s_focused || quiet_time_is_active() ||
+      (now>=s_last_short_vibe && now-s_last_short_vibe<45) ||
+      (now>=s_last_gesture && now-s_last_gesture<2)) return;
+  s_last_short_vibe=s_last_gesture=now;
+  vibes_short_pulse();
+}
+
+static void report_lost(void *data) {
+  s_lost_timer=NULL;
+  if (s_prefs.disconnect_vibe && !s_phone_connected &&
+      !connection_service_peek_pebble_app_connection()) short_signal();
+}
+
+static void phone_connection(bool connected) {
+  if (s_phone_connected==connected) return;
+  s_phone_connected=connected;
+  cancel_timer(&s_lost_timer);
+  if (!connected && s_prefs.disconnect_vibe && s_focused)
+    s_lost_timer=app_timer_register(15000,report_lost,NULL);
+  if (s_prefs.disconnect==1) refresh_status();
+}
+
+static void apply_preferences(DictionaryIterator *it) {
+  Tuple *value=dict_find(it,MESSAGE_KEY_DialPrefs);
+  if (!value || (value->type!=TUPLE_UINT && value->type!=TUPLE_INT)) return;
+  uint32_t bits;
+  if (value->length==4) bits=value->value->uint32;
+  else if (value->length==2) bits=value->value->uint16;
+  else if (value->length==1) bits=value->value->uint8;
+  else return;
+  if (bits>>21) return;
+  s_prefs=dial_unpack(bits);
+  if (!s_prefs.disconnect_vibe) cancel_timer(&s_lost_timer);
+  if ((uint32_t)persist_read_int(DIAL_KEY)!=bits) persist_write_int(DIAL_KEY,(int)bits);
+}
+#endif
+
 static void refresh_background(void) {
-#if defined(PBL_COLOR)
+#ifdef HAS_STUDIO
+  // Only allocate the plate for Originale. The two sizes share their layout
+  // across connected and offline states. Never reload on an ordinary sync.
+  static uint32_t loaded;
+  uint32_t resource = s_studio ? 0 : s_swap ? RESOURCE_ID_BG_IMAGE_SCREEN : RESOURCE_ID_BG_IMAGE;
+  if (loaded == resource && (s_bitmap_bg || !resource)) return;
+  loaded = resource;
+#elif defined(PBL_COLOR)
   uint32_t resource = s_configured ? RESOURCE_ID_BG_IMAGE_SCREEN : RESOURCE_ID_BG_IMAGE;
 #else
   uint32_t resource = s_configured ? RESOURCE_ID_BG_IMAGE_BW_SCREEN : RESOURCE_ID_BG_IMAGE_BW;
@@ -213,7 +279,8 @@ static void suspend_playback(void) {
 static void focus_changed(bool focused) {
   s_focused = focused;
 #ifdef HAS_STUDIO
-  if (!focused) cancel_timer(&s_detail_timer);
+  if (!focused) { cancel_timer(&s_detail_timer); cancel_timer(&s_lost_timer); }
+  else if (!s_studio) refresh_status();
 #endif
   if (!focused) suspend_playback();
   else if ((s_mode == ALWAYS || (s_mode == AUTO && !automatic_on_battery())) && s_motion.count && !s_stale) schedule_step();
@@ -224,7 +291,8 @@ static void battery_changed(BatteryChargeState battery) {
   bool continuous = s_mode == AUTO && !automatic_on_battery();
   s_power = battery;
 #ifdef HAS_STUDIO
-  if (s_studio) refresh_status();
+  update_tick();
+  refresh_status();
 #endif
   s_low = !battery.is_charging && !battery.is_plugged && battery.charge_percent <= 10;
   if ((s_low && glancing()) || (automatic_on_battery() && (continuous ||
@@ -267,7 +335,11 @@ static void mark_received(bool attention, uint8_t flags) {
   if (!s_stale && !(flags & MOTION_PAUSED) && attention != s_showingAttentionIcon) {
     s_showingAttentionIcon = attention;
     persist_write_bool(ALERT_KEY, attention);
-    if (attention && !quiet_time_is_active()) {
+    if (attention && !quiet_time_is_active()
+#ifdef HAS_STUDIO
+        && s_prefs.pet_vibe
+#endif
+    ) {
       // A vibration can trigger older firmware's tap detector.
       s_last_gesture = time(NULL);
       vibes_long_pulse();
@@ -319,6 +391,14 @@ static void configure(DictionaryIterator *iter, bool configured) {
   Tuple *seconds = dict_find(iter, MESSAGE_KEY_UseSeconds);
   Tuple *swap = dict_find(iter, MESSAGE_KEY_SwapScreens);
   Tuple *mode = dict_find(iter, MESSAGE_KEY_MotionMode);
+#ifdef HAS_STUDIO
+  apply_preferences(iter);
+  if (seconds && seconds->length) {
+    s_seconds_requested=seconds->value->uint8!=0;
+    save_flag(USE_SECONDS_KEY,s_seconds_requested);
+  }
+  update_tick();
+#else
   if (seconds && seconds->length) {
     bool enabled = seconds->value->uint8 != 0;
     save_flag(USE_SECONDS_KEY, enabled);
@@ -328,6 +408,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
       tick_timer_service_subscribe(time_units, tick_handler);
     }
   }
+#endif
   if (swap && swap->length) {
     s_swap = swap->value->uint8 != 0;
     save_flag(TIME_ON_BIG_SCREEN_KEY, !s_swap);
@@ -345,6 +426,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
       select_layout();
     }
   }
+  refresh_background();
 #endif
   if (mode && mode->length && mode->value->uint8 <= AUTO &&
       s_mode != supported_mode(mode->value->uint8)) {
@@ -685,11 +767,12 @@ static void set_screen_to_last_state(const uint8_t *fullRam) { // gets screen da
         }
     }
 
-    layer_mark_dirty(s_time_on_big_screen ? s_small_screen_layer : s_screen_layer);
+    refresh_pet();
 
     #undef COPY_RANGE
     #undef COPY_RANGE_REVERSE
 }
+#ifndef HAS_STUDIO
 // Handles drawing icons layers
 static void icons_update_proc(Layer *layer, GContext *ctx) {
   // Set the draw color
@@ -765,6 +848,8 @@ static void small_screen_update_proc(Layer *layer, GContext *ctx) {
     }
   }
 }
+
+#endif
 
 static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) {
   Tuple *configured = dict_find(iter, MESSAGE_KEY_Configured);
@@ -869,11 +954,9 @@ static void update_time(bool (*screen)[LCD_WIDTH])
 
   if (s_prev_minute >= 0 && minute != s_prev_minute) requestStateFromServer();
 #ifdef HAS_STUDIO
-  if (s_studio) {
-    s_prev_minute = minute;
-    refresh_status();
-    return;
-  }
+  s_prev_minute = minute;
+  refresh_status();
+  return;
 #endif
   // clear screen used for time
   ClearScreen(s_time_on_big_screen);
@@ -966,30 +1049,38 @@ static void update_time(bool (*screen)[LCD_WIDTH])
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+#ifdef HAS_STUDIO
+  if (s_prefs.hourly && tick_time->tm_min==0 && s_prev_minute==59 &&
+      dial_hour_signal(s_prefs,s_prev_minute,tick_time->tm_min,s_focused,quiet_time_is_active()))
+    short_signal();
+#endif
   update_time(s_time_on_big_screen ? s_screen_buffer : s_small_screen_buffer);
 }
 
 #ifdef HAS_STUDIO
 #include "studio.h"
+#include "original.h"
 
 static void select_layout(void) {
   layer_set_hidden(s_dial, false);
   layer_set_hidden(bitmap_layer_get_layer(s_background_layer), s_studio);
-  layer_set_hidden(s_screen_layer, s_studio);
-  layer_set_hidden(s_small_screen_layer, s_studio);
-  layer_set_hidden(s_icons_layer, s_studio);
+
   refresh_background();
 }
 
 static void area_changed(void *context) {
-  if (s_studio || s_detail_timer) layer_mark_dirty(s_dial);
+  layer_mark_dirty(s_dial);
 }
 
 static void dial_update(Layer *layer, GContext *ctx) {
-  if (!s_studio && !s_detail_timer) return;
   GRect view = layer_get_unobstructed_bounds(layer);
   time_t now = time(NULL);
   const struct tm current = *localtime(&now);
+  // Use the compact clock if notifications reduce the safe display area.
+  if (!s_studio && s_bitmap_bg && view.size.h == layer_get_bounds(layer).size.h) {
+    original_draw(ctx, view, &current, pet_lcd());
+    return;
+  }
   studio_draw(ctx, view, &current, pet_lcd(), s_power, s_mode,
               !s_time_on_big_screen, time_units == SECOND_UNIT, s_configured,
               s_stale, s_showingAttentionIcon, s_motion.flags & MOTION_PAUSED, s_has_image);
@@ -1019,6 +1110,7 @@ static void main_window_load(Window *window) {
   // Add it as a child layer to the Window's root layer
   layer_add_child(window_layer, bitmap_layer_get_layer(s_background_layer));
 
+#ifndef HAS_STUDIO
   // Create bitmaps for icons
   s_bitmap_icon8 = gbitmap_create_with_resource(RESOURCE_ID_ICON8);
 
@@ -1066,7 +1158,7 @@ static void main_window_load(Window *window) {
 
   // Add to window
   layer_add_child(window_layer, s_small_screen_layer);
-#ifdef HAS_STUDIO
+#else
   s_dial = layer_create(layer_get_bounds(window_layer));
   layer_set_update_proc(s_dial, dial_update);
   layer_add_child(window_layer, s_dial);
@@ -1085,10 +1177,12 @@ static void main_window_unload(Window *window) {
 #endif
   bitmap_layer_destroy(s_background_layer);
   if (s_bitmap_bg) gbitmap_destroy(s_bitmap_bg);
+#ifndef HAS_STUDIO
   if (s_bitmap_icon8) gbitmap_destroy(s_bitmap_icon8);
   layer_destroy(s_icons_layer);
   layer_destroy(s_screen_layer);
   layer_destroy(s_small_screen_layer);
+#endif
 }
 
 static void requestStateFromServer(void) {
@@ -1138,7 +1232,15 @@ static void init(void) {
   if (s_studio > 2) s_studio = 1;
   s_look = !persist_exists(LOOK_KEY) || persist_read_bool(LOOK_KEY);
 #endif
+#ifdef HAS_STUDIO
+  s_prefs=dial_unpack((uint32_t)persist_read_int(DIAL_KEY));
+  s_seconds_requested=persist_read_bool(USE_SECONDS_KEY);
+  s_power=battery_state_service_peek();
+  time_units=effective_tick();
+  s_phone_connected=connection_service_peek_pebble_app_connection();
+#else
   time_units = persist_read_bool(USE_SECONDS_KEY) ? SECOND_UNIT : MINUTE_UNIT;
+#endif
   s_main_window = window_create();
   window_set_window_handlers(s_main_window, (WindowHandlers) {
     .load = main_window_load, .unload = main_window_unload
@@ -1151,6 +1253,9 @@ static void init(void) {
   battery_changed(battery_state_service_peek());
   battery_state_service_subscribe(battery_changed);
   app_focus_service_subscribe(focus_changed);
+#ifdef HAS_STUDIO
+  connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler=phone_connection});
+#endif
   refresh_clock();
   tick_timer_service_subscribe(time_units, tick_handler);
 }
@@ -1159,6 +1264,10 @@ static void deinit(void) {
   suspend_playback();
   cancel_timer(&s_expiry);
   s_focused = false;
+#ifdef HAS_STUDIO
+  connection_service_unsubscribe();
+  cancel_timer(&s_lost_timer);
+#endif
 #ifdef HAS_STUDIO
   cancel_timer(&s_detail_timer);
 #endif

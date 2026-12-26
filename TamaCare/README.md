@@ -5,6 +5,9 @@ Beeplet. The two apps have separate settings and UUIDs. In the mobile
 app, set the same HTTPS URL ending in `/watchface` and the same private
 `x-pebble-id` as your existing setup. The game keeps its own `/pebble` URL.
 
+The meal, play, cleaning and medicine actions in 4.2 use the matching
+Beeplet LCD silhouettes. The confirmation flow and server API are unchanged.
+
 ## Using the app
 
 1. On the watch go to **Settings → Quick Launch** and assign Beeplet Care to a button.

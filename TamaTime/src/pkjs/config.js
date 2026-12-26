@@ -1,7 +1,41 @@
 'use strict';
 
-module.exports = function (settings) {
-  return [
+// These fields are local to the phone. Clay and the live page share their
+// values. The native app receives just the packed DialPrefs setting.
+var dial = [
+  { key: 'ClockFormat', bit: 5, label: 'Formato ora', choices: ['Come sul Pebble', '24 ore', '12 ore'] },
+  { key: 'LeadingZero', bit: 7, label: 'Zero iniziale nelle ore', initial: true },
+  { key: 'DateView', bit: 2, label: 'Data',
+    choices: ['SAB 26 DIC', '26 DIC', 'SAB 26', '26/12', '12/26', 'Nascosta', 'SAB 26/12', '26.12.26'] },
+  { key: 'DateLanguage', bit: 14, label: 'Lingua della data', choices: ['Italiano', 'Inglese'] },
+  { key: 'BatteryView', bit: 0, label: 'Batteria sul quadrante',
+    choices: ['Icona e percentuale', 'Solo icona', 'Solo percentuale', 'Nascosta'] },
+  { key: 'LowPower', bit: 20, label: 'Nascondi i secondi al 20% o meno', initial: false,
+    description: 'Si applica quando il Pebble è scollegato dal caricatore.' },
+  { key: 'Accent', bit: 8, label: 'Colore dei dettagli',
+    choices: ['Menta', 'Bianco', 'Cielo', 'Ambra', 'Corallo', 'Lilla'] },
+  { key: 'InfoView', bit: 11, label: 'Informazioni sul pet',
+    choices: ['Automatiche', 'Preferisci i cuori', 'Solo avvisi', 'Nascoste'] },
+  { key: 'DisconnectView', bit: 15, label: 'Connessione persa',
+    choices: ['Ultimo aggiornamento', 'Solo icona', 'Nascondi'] },
+  { key: 'QuietIcon', bit: 19, label: 'Icona della modalità silenziosa', initial: false },
+  { key: 'PetVibration', bit: 13, label: 'Vibra quando il pet ti cerca', initial: true },
+  { key: 'DisconnectVibe', bit: 17, label: 'Vibra alla disconnessione', initial: false },
+  { key: 'HourlyVibe', bit: 18, label: 'Vibra a ogni ora', initial: false }
+];
+
+function dialItem(field, value) {
+  var item = { type: field.choices ? 'select' : 'toggle', messageKey: field.key,
+    label: field.label, defaultValue: field.choices ? String(value) : value };
+  if (field.description) item.description = field.description;
+  if (field.choices) item.options = field.choices.map(function (label, i) {
+    return { label: label, value: String(i) };
+  });
+  return item;
+}
+
+module.exports = function (settings, modern) {
+  var sections = [
     { type: 'heading', defaultValue: 'Beeplet' },
     {
       type: 'section',
@@ -9,7 +43,7 @@ module.exports = function (settings) {
         { type: 'heading', defaultValue: 'Quadrante' },
         {
           type: 'radiogroup', messageKey: 'Style', label: 'Quadrante',
-          options: [{label:'Original',value:'0'}, {label:'Studio',value:'1'}, {label:'Living World',value:'2'}],
+          options: [{label:'Originale',value:'0'}, {label:'Studio',value:'1'}, {label:'Living World',value:'2'}],
           defaultValue: String(settings.Style),
           description: 'Stile Studio e Living World sono disponibili per Time 2 e Round 2.'
         },
@@ -17,7 +51,7 @@ module.exports = function (settings) {
           type: 'radiogroup', messageKey: 'MotionMode', label: 'Movimento',
           defaultValue: String(settings.MotionMode),
           options: [
-            { label: 'Automatica', value: '4' },
+            { label: 'Automatico', value: '4' },
             { label: 'Al gesto del polso', value: '0' },
             { label: 'Alla luce', value: '3' },
             { label: 'Sempre in movimento', value: '1' },
@@ -71,4 +105,12 @@ module.exports = function (settings) {
     },
     { type: 'submit', defaultValue: 'Salva' }
   ];
+  if (modern) sections.splice(2, 0, {
+    type: 'section',
+    items: [{ type: 'heading', defaultValue: 'Aspetto e avvisi' }].concat(
+      dial.map(function (field) { return dialItem(field, settings[field.key]); }))
+  });
+  return sections;
 };
+
+module.exports.dial = dial;

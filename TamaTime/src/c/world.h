@@ -148,25 +148,19 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   static const char *const needs[]={"","MEDICINA","LUCE OFF","HO FAME","GIOCHIAMO?","DISCIPLINA","PULIZIA","TI CERCA"};
   char text[24];
   const char *msg = NULL;
-  GColor ink = GColorFromHEX(0x55FFAA);
+  GColor ink = dial_accent();
   if (!configured) msg=seconds || !clock24 ? "DA PEBBLE" : "DAL TELEFONO";
   else if (stale || (flags&128)) {
-    msg="OFFLINE";
-    time_t now=time(NULL);
-    if (s_last_sync && now>=s_last_sync) {
-      const struct tm *last=localtime(&s_last_sync);
-      if (last && last->tm_year==tm->tm_year && last->tm_yday==tm->tm_yday) {
-        snprintf(text,sizeof(text),"%s %02d:%02d",seconds || !clock24 ? "OFF" : "OFFLINE",
-                 last->tm_hour,last->tm_min);
-        msg=text;
-      }
-    }
+    offline_line(text,sizeof(text),tm,seconds || !clock24);
+    msg=s_prefs.disconnect==0 ? text : "";
   }
   else if (paused || (flags&8)) msg="PAUSA";
   else if (flags&32) msg="IN RICORDO";
   else if (flags&64) msg="UOVO";
   else if (need>0 && need<8) msg=needs[need];
   else if (attention) msg="TI CERCA";
+  else if (s_prefs.info==2) msg="";
+  else if (s_prefs.info==1 && valid && s_detail[1]<=4 && s_detail[2]<=4) msg=NULL;
   else if (celebrate()) msg="EVOLUZIONE!";
   else if (flags&1) {
     if (s_detail[7]<24 && s_detail[8]<60)
@@ -183,9 +177,10 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
       msg=text;
     } else msg="TATA";
   } else if (!valid || s_detail[1]>4 || s_detail[2]>4) msg="BEEPLET";
+  if (configured && s_prefs.info==3 && !stale && !(flags&128)) msg="";
   if (stale || attention || need || (flags&128)) ink=GColorFromHEX(0xFFAA00);
   bool tail=seconds || !clock24;
-  int width=tail?96:144, left=cx-72;
+  int width=tail?106:144, left=cx-(tail?78:72);
   if (msg) label(ctx,msg,ink,GRect(left,y,width,24),GTextAlignmentCenter);
   else {
     int x=left+width/2;
@@ -197,7 +192,7 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
     if (clock24) snprintf(text,sizeof(text),":%02d",tm->tm_sec);
     else if (seconds) snprintf(text,sizeof(text),"%02d %s",tm->tm_sec,period);
     else snprintf(text,sizeof(text),"%s",period);
-    label(ctx,text,GColorWhite,GRect(cx+28,y,45,24),GTextAlignmentRight);
+    label(ctx,text,GColorWhite,GRect(cx+32,y,43,24),GTextAlignmentRight);
   }
 }
 #endif
