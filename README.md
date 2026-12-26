@@ -1,31 +1,37 @@
-# TamaTime Link
+# Beeplet
 
 A personal fork of [TamaTime by Stefan Bauwens](https://github.com/StefanBauwens/TamaTime)
-for Tama Link 3.1.0 and Pebble. It uses its own UUID, leaving the original face
+for the Beeplet server and Pebble. It uses its own UUID, leaving the original face
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Release 4.0
+## Beeplet 4.1
+
+Install over the previous builds. The watchface and phone plugin both appear
+as Beeplet in their respective sections. The quick care app is Beeplet Care.
+The three PBWs retain their respective UUIDs, stored settings and message keys.
+The server route, TE4P configuration and Dashboard source `tama/pet` stay the
+same. The source directories keep their historical names for existing builds.
 
 There are three independent installs. The watchface still works on its own.
 
 | Project | Role |
 | --- | --- |
-| [TamaTime Link](TamaTime) | Watchface, optional local replay and charge history |
-| [Tama Care](TamaCare) | Native quick-launch watchapp for explicit, confirmed care |
-| [Tama Link](TamaPlugin) | Read-only phone plugin for Dashboard and compatible watchfaces |
+| [Beeplet](TamaTime) | Watchface, optional local replay and charge history |
+| [Beeplet Care](TamaCare) | Native quick-launch watchapp for explicit, confirmed care |
+| [Beeplet](TamaPlugin) | Read-only phone plugin for Dashboard and compatible watchfaces |
 
 Use the same /watchface URL and private ID in each settings page. The phone
-keeps settings separate per app. Tama Care and the plugin require Tama Link
+keeps settings separate per app. Beeplet Care and the plugin require Beeplet
 3.1 with PEBBLE_ID set and the user’s pet loaded. Use the Pebble mobile app
-2.0 or later for plugins and live settings. On the watch, assign Tama Care to
+2.0 or later for plugins and live settings. On the watch, assign Beeplet Care to
 a Quick Launch button. No game, ROM or user data is bundled.
 
 ## Setup
 
 Open the compiled PBW in the Pebble mobile app. On iPhone, use AirDrop
-or Files → Share → Pebble, then select **TamaTime Link** and open its settings.
-Use your own Tama Link base URL ending in **/watchface** (e.g.
+or Files → Share → Pebble, then select **Beeplet** and open its settings.
+Use your own Beeplet base URL ending in **/watchface** (e.g.
 https://example.org/tama-link/watchface) and the same **x-pebble-id** as TE4P.
 Prefer HTTPS. Keep the ID private. The phone stores the ID locally. Only
 enter it again when switching servers or replacing it. Leave the address
@@ -37,22 +43,22 @@ empty to disconnect. Never use /pebble for a watchface.
 - **Alla luce** starts the same four-second playback when the backlight comes
   on. It never turns the light on. This uses the SDK 4.44 BacklightService on
   Time 2, Round 2 and 2 Duo. Older models use the gesture setting instead.
-- **Sempre in movimento** replays the walk continuously while the face is
+- **Sempre** replays the walk continuously while the face is
   visible, without needing a gesture. This uses more power. It is independent
   of the clock's seconds setting and does not increase network frequency.
 - **Statico** displays the still only.
-- **Automatica** uses tap or light for up to 12 seconds on a healthy
+- **Automatico** uses tap or light for up to 12 seconds on a healthy
   battery, tap for four seconds at 20% or less, and still at 10% or less.
   External power enables continuous playback. These three automatic tiers
   use existing events and pose timers. The mode falls back to gesture on
   watches without the backlight service.
-- **Original** restores the classic artwork. **Studio** is the default on
+- **Originale** restores the classic artwork. **Studio** is the default on
   Time 2 and Round 2. **Living World** adds a native pixel landscape,
   local day/night, approximate lunar phase, seasons and evolution highlights.
   Optional Pebble weather supplies the first location's sky and solar times
   with Location permission. Without it the face uses 06:00 and 18:00.
-  No location is sent to Tama Link. Other platforms keep the classic artwork.
-- **Secondo sguardo** shows confirmed food, joy, age and weight on a wrist
+  No location is sent to Beeplet. Other platforms keep the classic artwork.
+- **Uno sguardo ai bisogni** shows confirmed food, joy, age and weight on a wrist
   tap for five seconds on Time 2 and Round 2. Status prioritizes needs over
   sleep, evolution estimates, active sitter and the eight heart indicators.
   Original keeps the classic indicators. The phone settings page previews
@@ -71,11 +77,11 @@ layouts) if it was received today in this session. The time is kept in RAM.
 The attention
 vibration follows the server flag and respects Quiet Time where supported.
 No animation step can generate a vibration.
-Legacy Tama Link servers display a still. Configuration uses Italian labels.
+Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Version 4.0 keeps the Link 2.0 and 3.0 UUID and settings key. **Storico batteria**
+Beeplet 4.1 keeps the watchface UUID and settings key from versions 2 to 4.0. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -92,8 +98,8 @@ decimal CSV fields in one optional header, without adding a timer or fetch.
 | 9–10 | Large LCD, style (0 Original, 1 Studio, 2 Living World) |
 | 11 | Number of local playback advances since last queued watch request, saturated at 65535 |
 
-Tama Link 3.1.0 keeps up to seven days on your own server if PEBBLE_ID is
-configured. See **Pebble → Batteria Pebble**. Steps describe the
+Server version 3.1.0 or later keeps up to seven days on your own server if PEBBLE_ID is
+configured. See **Collegamenti Pebble → Batteria Pebble**. Steps describe the
 previously accepted packet and advances count local playback operations.
 Neither measures screen views. The percentage is for the whole watch and
 may stay flat across many samples. For comparisons use the same watch,
@@ -105,7 +111,7 @@ for at least 24 hours, including Statico as a baseline.
 Use the [Pebble SDK](https://developer.repebble.com/sdk/) and Node.js.
 Tested with SDK 4.44. The repository deliberately includes no personal
 hostname. For a personal build, in a private copy replace the tama.example
-Internet domain in each project manifest with your hostname. Keep the optional
+Internet domain in the watchface and plugin manifests with your hostname. Keep the optional
 Location permission in TamaTime if you want Pebble weather. Add an Internet
 permission with your domain to TamaCare alongside optional LaunchApps.
 Keep personal domains and private IDs out of the public tree.

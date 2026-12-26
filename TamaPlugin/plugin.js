@@ -136,13 +136,13 @@ async function download(c) {
     });
     if (r.redirected || (r.url && r.url !== address)) return { error: 'Usa l’indirizzo diretto del server.' };
     if (r.status === 401 || r.status === 403) return { error: 'Controlla l’ID di TE4P.' };
-    if (!r.ok) return { error: 'Controlla l’indirizzo e la versione del server Tama Link.' };
+    if (!r.ok) return { error: 'Controlla l’indirizzo e la versione del server Beeplet.' };
     var p = properties(await r.json());
     if (!p) return { error: 'Il server ha risposto con dati non riconosciuti.' };
     return { generation: c.generation, at: Date.now(), properties: p };
   } catch (e) {
     if (e && e.name === 'NotAllowedError') {
-      return { denied: true, error: 'Consenti l’accesso al server nei permessi di Tama Link in Pebble e riprova.' };
+      return { denied: true, error: 'Consenti l’accesso al server nei permessi di Beeplet in Pebble e riprova.' };
     }
     return { error: 'Server non raggiungibile. Controlla la rete e riprova.' };
   }
@@ -177,7 +177,7 @@ Pebble.registerSourceHandler(async function (request, respond) {
   if (!request || request.category !== 'tama' || request.item !== 'pet') return respond.error('PLUGIN_UNAVAILABLE');
   try {
     var c = await connection();
-    if (!c) return respond.error('PLUGIN_UNAVAILABLE', 'Configura Tama Link in Pebble.');
+    if (!c) return respond.error('PLUGIN_UNAVAILABLE', 'Configura Beeplet in Pebble.');
     var sample = await current(c);
     // Do not publish a late response from a disconnected or switched account.
     if ((await connection() || {}).generation !== c.generation) return respond.error('PLUGIN_UNAVAILABLE');
@@ -187,7 +187,7 @@ Pebble.registerSourceHandler(async function (request, respond) {
       instances: [{ instanceId: 'pet', properties: sample.properties }]
     });
   } catch (e) {
-    return respond.error('PLUGIN_UNAVAILABLE', 'Apri le impostazioni di Tama Link in Pebble.');
+    return respond.error('PLUGIN_UNAVAILABLE', 'Apri le impostazioni di Beeplet in Pebble.');
   }
 });
 

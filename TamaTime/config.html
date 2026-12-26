@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TamaTime Link</title>
+<title>Beeplet</title>
 <style>
-  :root { color-scheme:light dark; --paper:#f3f5f4; --card:#fff; --ink:#14231d; --sub:#506259;
-    --line:#dbe4df; --accent:#006745; --soft:#d9f6e5; --error:#ad1c2a; --switch:#89938e }
+  :root { color-scheme:light dark; --paper:#f4f3ef; --card:#fcfbf8; --ink:#1c1c1b; --sub:#605f5a;
+    --line:#dedcd7; --accent:#b33210; --soft:#ffe6da; --error:#ad1c2a; --switch:#8c8a83 }
   @media (prefers-color-scheme:dark) {
-    :root { --paper:#0e100f; --card:#1b201d; --ink:#f5faf7; --sub:#afc0b7; --line:#35443d;
-      --accent:#84efba; --soft:#17382b; --error:#ff9eaa; --switch:#647269 }
+    :root { --paper:#181a1b; --card:#232526; --ink:#f9f8f2; --sub:#b5b6b1; --line:#494a49;
+      --accent:#ff936e; --soft:#462d23; --error:#ff9eaa; --switch:#6e706e }
   }
   * { box-sizing:border-box }
   [hidden] { display:none !important }
@@ -17,13 +17,13 @@
   main { max-width:32rem; margin:auto; padding:16px 16px calc(30px + env(safe-area-inset-bottom)) }
   header,.row,summary { display:flex; align-items:center; justify-content:space-between; gap:12px }
   header { margin:0 2px 14px; flex-wrap:wrap }
-  h1 { margin:0; font-size:1.55rem; font-weight:750; letter-spacing:-.04em }
+  h1 { display:flex; align-items:center; gap:9px; margin:0; font-size:1.55rem; font-weight:820; letter-spacing:-.055em }
   a { color:var(--accent); text-decoration:none; font-size:.88rem; font-weight:650; padding:8px 0 }
   fieldset { border:0; padding:0; margin:0; min-width:0 }
   p,small,figcaption { display:block; font-size:.84rem; color:var(--sub); margin:.3rem 0 0; font-weight:400; line-height:1.43 }
   figure { margin:0 0 12px; text-align:center }
   canvas { display:block; height:174px; width:auto; background:#000; margin:auto; border-radius:18px;
-    box-shadow:0 0 0 3px #353d3c,0 0 0 5px #111,0 10px 24px #09191026 }
+    box-shadow:0 0 0 3px #393939,0 0 0 5px #111,0 10px 24px #17161526 }
   canvas.round { border-radius:50% }
   figcaption { margin-top:14px; font-size:.8rem }
   .group,details,section { background:var(--card); border-radius:19px; padding:0 16px; margin-top:14px }
@@ -38,7 +38,7 @@
   .row + .row, form { border-top:1px solid var(--line) }
   .row input { appearance:none; -webkit-appearance:none; width:48px; height:29px; flex:none; margin:0; padding:3px;
     border-radius:20px; background:var(--switch) }
-  .row input:checked { background:#008653 }
+  .row input:checked { background:#c23b13 }
   .row input:before { content:''; display:block; background:white; width:23px; height:23px; border-radius:50% }
   .row input:checked:before { transform:translateX(19px) }
   select,button,input { font:inherit; color:inherit }
@@ -64,7 +64,7 @@
 <body>
 <main>
 <header>
-  <h1>TamaTime Link</h1>
+  <h1><svg aria-hidden="true" width="28" height="28" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#ff5024" d="M1 1h2v1h1v1h1V2h1V1h2v1h1v3H8v1H7v1H6v1H5v1H4V8H3V7H2V6H1V5H0V2h1z"/></svg>Beeplet</h1>
   <a id="jump" href="#connection">Collega</a>
 </header>
 <figure>
@@ -106,19 +106,19 @@
     </label>
   </section>
   <section>
-    <label class="row"><span>Storico batteria<small>A ogni sincronizzazione, il tuo server Tama Link riceve carica, modello, impostazioni e attività del quadrante. I dati restano associati al tuo ID per 7 giorni.</small></span>
+    <label class="row"><span>Storico batteria<small>A ogni sincronizzazione, il tuo server Beeplet riceve carica, modello, impostazioni e attività del quadrante. I dati restano associati al tuo ID per 7 giorni.</small></span>
       <input type="checkbox" role="switch" id="PowerHistory">
     </label>
   </section>
 </fieldset>
 <details id="connection">
-  <summary>Collegamento a Tama Link</summary>
+  <summary>Collegamento a Beeplet</summary>
   <form id="form" autocomplete="off">
     <fieldset id="access" disabled>
       <label>Indirizzo del quadrante
         <input type="url" id="url" maxlength="512" placeholder="https://esempio.it/watchface"
           autocapitalize="off" spellcheck="false" autocomplete="off">
-        <small>Copia l’indirizzo da Personalizza → Collegamenti Pebble. Deve finire con <code>/watchface</code>. Svuota il campo per scollegarti.</small>
+        <small>In Beeplet apri Collegamenti Pebble → Configura il quadrante e copia l’indirizzo. Deve finire con <code>/watchface</code>. Svuota il campo per scollegarti.</small>
       </label>
       <label>ID di TE4P
         <input type="password" maxlength="512" id="key" placeholder="Incolla x-pebble-id"
@@ -304,7 +304,7 @@ function preview(look) {
     [2,6].forEach(k => rect(cx-sx+1,y+k*sy,2*sx-1,2*sy-1,dot));
   }
   function pet(y,s,ink) {
-    if (!lcd) return text(savedID ? 'IN ATTESA' : 'TAMA LINK',cx,y,ink,s < 3 ? 10 : 14);
+    if (!lcd) return text(savedID ? 'IN ATTESA' : 'BEEPLET',cx,y,ink,s < 3 ? 10 : 14);
     for (let i=0;i<512;i++) if (lcd[i>>3] & (128 >> (i&7))) {
       rect(cx+((i%32)-16)*s,y+((i>>5)-8)*s,Math.max(2,s-1),Math.max(2,s-1),ink);
     }
@@ -400,7 +400,7 @@ function preview(look) {
   }
   pet(y+ph/2,big ? 5 : 4,ink);
   ctx.restore();
-  text('TAMA LINK',cx-(look.UseSeconds ? 16 : 0),y+ph+18,mint,13);
+  text(savedID ? 'BEEPLET' : 'APRI PEBBLE',cx-(look.UseSeconds ? 16 : 0),y+ph+18,mint,13);
   if (look.UseSeconds) text(':'+two(date.getSeconds()),cx+46,y+ph+18,'white',13);
 }
 

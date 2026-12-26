@@ -1,13 +1,13 @@
-# Tama Care
+# Beeplet Care
 
 Native quick care for Pebble Time 2, Round 2 and 2 Duo. Install alongside
-TamaTime Link. The two apps have separate settings and UUIDs. In the mobile
+Beeplet. The two apps have separate settings and UUIDs. In the mobile
 app, set the same HTTPS URL ending in `/watchface` and the same private
 `x-pebble-id` as your existing setup. The game keeps its own `/pebble` URL.
 
 ## Using the app
 
-1. On the watch go to **Settings → Quick Launch** and assign Tama Care to a button.
+1. On the watch go to **Settings → Quick Launch** and assign Beeplet Care to a button.
 2. Hold that button from the watchface. The bowl and heart indicators show
    current food and happiness. Each has four segments.
 3. Pick an action with Up and Down or swipe on a touch-enabled watch. A dash
@@ -21,7 +21,7 @@ app, set the same HTTPS URL ending in `/watchface` and the same private
    TE4P via the watch's launcher or a second Quick Launch button.
 
 An action already confirmed can finish on the server after you leave.
-Wait for the result or check Tama Link. An uncertain result does not mean
+Wait for the result or check Beeplet. An uncertain result does not mean
 it is safe to repeat the operation. The companion never retries a POST.
 
 ## Battery and data flow

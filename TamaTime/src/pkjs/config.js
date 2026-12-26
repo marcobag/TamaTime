@@ -2,7 +2,7 @@
 
 module.exports = function (settings) {
   return [
-    { type: 'heading', defaultValue: 'TamaTime Link' },
+    { type: 'heading', defaultValue: 'Beeplet' },
     {
       type: 'section',
       items: [
@@ -40,11 +40,11 @@ module.exports = function (settings) {
     {
       type: 'section',
       items: [
-        { type: 'heading', defaultValue: 'Collegamento a Tama Link' },
+        { type: 'heading', defaultValue: 'Collegamento a Beeplet' },
         {
           type: 'toggle', messageKey: 'PowerHistory', label: 'Storico batteria',
           defaultValue: settings.PowerHistory,
-          description: 'A ogni sincronizzazione invia carica, modello, impostazioni e attività del quadrante al tuo server Tama Link. Lo storico resta associato al tuo ID per 7 giorni. Puoi interrompere l’invio in qualsiasi momento.'
+          description: 'A ogni sincronizzazione invia carica, modello, impostazioni e attività del quadrante al tuo server Beeplet. Lo storico resta associato al tuo ID per 7 giorni. Puoi interrompere l’invio in qualsiasi momento.'
         },
         {
           type: 'input', messageKey: 'APIServerUrl', label: 'Indirizzo del quadrante',

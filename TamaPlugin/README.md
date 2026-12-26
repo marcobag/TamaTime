@@ -1,23 +1,23 @@
-# Tama Link for Pebble
+# Beeplet for Pebble
 
 This phone-side plugin exposes a single `tama/pet` source to Dashboard and
-other compatible consumers. It works independently of the TamaTime watchface.
+other compatible consumers. It works independently of the Beeplet watchface.
 Its PBW contains only the manifest, JavaScript provider and local settings page.
 
 ## Build and connect
 
 1. Use Pebble SDK 4.44. In your private build, replace `tama.example` in
-   `package.json` with the actual hostname of your Tama Link server. Keep
+   `package.json` with the actual hostname of your Beeplet server. Keep
    personal domains and credentials out of the public tree.
 2. Run `pebble build` from this folder. Open `build/TamaPlugin.pbw` with
    the Pebble mobile app. The plugin API is available by default in mobile
    version 2.0.0, according to the [RePebble plugin guide](https://developer.repebble.com/guides/plugins/preview/).
-3. Open **Apps → Plugins → Tama Link**. Enter the URL ending in
+3. Open **Apps → Plugins → Beeplet**. Enter the URL ending in
    `/watchface` and your TE4P ID. Choose **Verifica e salva**. The plugin
    checks the connection before replacing working credentials. Use HTTPS
    whenever possible. HTTP is limited to private IPv4 addresses and mDNS
    names on a trusted local network.
-4. Pick **Tama Link** as the source for a Dashboard tile or compatible
+4. Pick **Beeplet** as the source for a Dashboard tile or compatible
    complication. The optional **Scollega** action in settings removes
    the plugin connection and cached readings without changing game state.
 

@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tama Link</title>
+<title>Beeplet</title>
 <style>
-  :root { color-scheme: light dark; --bg:#f4f5f3; --surface:white; --ink:#14231d; --sub:#52645a;
-    --line:#d9e0db; --accent:#006547; --wash:#d9f6e5; --error:#a9162d; }
+  :root { color-scheme: light dark; --bg:#f4f3ef; --surface:#fcfbf8; --ink:#1c1c1b; --sub:#605f5a;
+    --line:#dedcd7; --accent:#b33210; --wash:#ffe6da; --error:#a9162d; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0e1110; --surface:#1c211f; --ink:#f4faf6; --sub:#b1c3ba;
-      --line:#36453d; --accent:#81e7ba; --wash:#19382b; --error:#ff9eaa; }
+    :root { --bg:#181a1b; --surface:#232526; --ink:#f9f8f2; --sub:#b5b6b1;
+      --line:#494a49; --accent:#ff936e; --wash:#462d23; --error:#ff9eaa; }
   }
   * { box-sizing:border-box }
   body { margin:0; color:var(--ink); background:var(--bg); font:1rem/1.45 system-ui,-apple-system,sans-serif }
   main { margin:auto; max-width:32rem; padding:24px 18px calc(env(safe-area-inset-bottom) + 32px) }
-  h1 { margin:.5rem 0; font-size:1.75rem; line-height:1.18; letter-spacing:-.03em }
+  h1 { display:flex; align-items:center; gap:9px; margin:.5rem 0; font-size:1.75rem; line-height:1.18; letter-spacing:-.055em }
   p { color:var(--sub); margin:.4rem 0; font-size:.94rem }
   .tag { display:inline-block; padding:.3rem .65rem; border-radius:1rem; font-size:.81rem; font-weight:650;
     background:var(--wash); color:var(--accent) }
@@ -37,7 +37,7 @@
 <body>
 <main>
   <span class="tag">Solo lettura</span>
-  <h1>Tama Link</h1>
+  <h1><svg aria-hidden="true" width="28" height="28" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#ff5024" d="M1 1h2v1h1v1h1V2h1V1h2v1h1v3H8v1H7v1H6v1H5v1H4V8H3V7H2V6H1V5H0V2h1z"/></svg>Beeplet</h1>
   <p>Scegli cosa vedere su Dashboard o su un quadrante compatibile, dai cuori all’ora del risveglio.</p>
   <form id="form" autocomplete="off">
     <fieldset id="fields" disabled>
@@ -45,7 +45,7 @@
         <label for="url">Indirizzo del quadrante</label>
         <input type="url" inputmode="url" id="url" placeholder="https://esempio.it/watchface"
           required maxlength="512" autocapitalize="off" spellcheck="false" aria-describedby="hint">
-        <small id="hint">Copia l’indirizzo da Tama Link, in Personalizza → Collegamenti Pebble. Deve finire con <code>/watchface</code>.</small>
+        <small id="hint">In Beeplet apri Collegamenti Pebble → Configura il quadrante e copia l’indirizzo. Deve finire con <code>/watchface</code>.</small>
         <label for="key">ID di TE4P</label>
         <input type="password" id="key" placeholder="Incolla x-pebble-id" maxlength="512" autocomplete="off"
           required autocapitalize="off" spellcheck="false" aria-describedby="privacy">
@@ -56,7 +56,7 @@
       <button id="remove" type="button" hidden>Scollega</button>
     </fieldset>
   </form>
-  <p>Una volta collegato, scegli Tama Link tra le sorgenti. I dati si aggiornano circa ogni minuto mentre un’app li usa.</p>
+  <p>Una volta collegato, scegli Beeplet tra le sorgenti. I dati si aggiornano circa ogni minuto mentre un’app li usa.</p>
 </main>
 <script>
   'use strict';

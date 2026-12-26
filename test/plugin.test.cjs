@@ -55,6 +55,7 @@ function host() {
 
 test('standalone provider, local settings bridge and disconnected state', async () => {
   assert.equal(manifest.projectType,'plugin');
+  assert.equal(manifest.displayName,'Beeplet');
   assert.equal(manifest.uuid,'7207a7d5-5c41-42a9-a45e-e2f721deb0a1');
   const spec = manifest.plugin.sources[0];
   assert.equal(spec.category, src.category);
@@ -74,6 +75,7 @@ test('standalone provider, local settings bridge and disconnected state', async 
 test('one GET across plugin restarts and multiple readings, manifest shapes and safe credentials', async () => {
   const p = host();
   assert.equal((await p.configure()).connected,true);
+  assert.ok(p.secure.has('tama.connection.v1'), 'Dashboard keeps its existing connection after renaming');
   p.start();
   const config = await p.configure({type:'settings'});
   assert.deepEqual(config,{url:valid.url,connected:true});

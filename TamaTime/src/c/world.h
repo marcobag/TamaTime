@@ -149,7 +149,7 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   char text[24];
   const char *msg = NULL;
   GColor ink = GColorFromHEX(0x55FFAA);
-  if (!configured) msg="TAMA LINK";
+  if (!configured) msg=seconds || !clock24 ? "DA PEBBLE" : "DAL TELEFONO";
   else if (stale || (flags&128)) {
     msg="OFFLINE";
     time_t now=time(NULL);
@@ -182,7 +182,7 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
       snprintf(text,sizeof(text),"TATA %02d:%02d",end/60,end%60);
       msg=text;
     } else msg="TATA";
-  } else if (!valid || s_detail[1]>4 || s_detail[2]>4) msg="TAMA LINK";
+  } else if (!valid || s_detail[1]>4 || s_detail[2]>4) msg="BEEPLET";
   if (stale || attention || need || (flags&128)) ink=GColorFromHEX(0xFFAA00);
   bool tail=seconds || !clock24;
   int width=tail?96:144, left=cx-72;

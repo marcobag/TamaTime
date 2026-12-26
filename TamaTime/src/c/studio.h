@@ -140,7 +140,7 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
     }
   }
   if (!configured || !has_image) {
-    label(ctx, configured ? "IN ATTESA" : "CONFIGURA TAMA LINK", ink,
+    label(ctx, configured ? "IN ATTESA" : "CONFIGURA BEEPLET", ink,
           GRect(cx-90,py+ph/2-14,180,25), GTextAlignmentCenter);
   }
 

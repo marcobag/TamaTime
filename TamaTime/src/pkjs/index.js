@@ -192,7 +192,7 @@ function screenMessage(data) {
     if (options.Style === 2) value.WeatherData = weatherBytes();
     return value;
   }
-  // Older Tama Link versions return the full state. Only forward display
+  // Older Beeplet versions return the full state. Only forward display
   // memory and the attention flag as expected by the legacy C decoder.
   var attention = data.showing_attention_icon;
   if (bytes(data.memory, 464, 464) && [0, 1, true, false].indexOf(attention) !== -1) {

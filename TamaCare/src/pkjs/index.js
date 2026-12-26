@@ -133,7 +133,7 @@ function show(d) {
   if (canOpen(state)) mask |= 32;
   offered = mask;
   expiry = Date.now() + 70000;
-  var name = typeof d.name === 'string' && d.name.trim() || 'Tama Care';
+  var name = typeof d.name === 'string' && d.name.trim() || 'Beeplet Care';
   var elapsed = d.last && Date.now() - d.last.at;
   var recent = d.last && !d.active && elapsed >= 0 && elapsed < 120000 && actions.indexOf(d.last.action) > 0;
   report(READY, { Recent: recent ? (d.last.result === 'done' ? 1 : d.last.result === 'lost' ? 2 : 3) : 0,

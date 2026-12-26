@@ -31,11 +31,11 @@ static const uint8_t icons[][8] = {
 };
 
 #ifdef PBL_COLOR
-#define MINT GColorFromHEX(0x55FFAA)
+#define ACCENT GColorFromHEX(0xFF5500)
 #define SOFT GColorLightGray
 #define WARM GColorFromHEX(0xFFAA55)
 #else
-#define MINT GColorWhite
+#define ACCENT GColorWhite
 #define SOFT GColorWhite
 #define WARM GColorWhite
 #endif
@@ -125,7 +125,7 @@ static void receive(DictionaryIterator *it, void *ctx) {
       memcpy(s_name, name->value->cstring, name->length);
       s_name[name->length-1] = 0;
     } else {
-      snprintf(s_name, sizeof(s_name), "Tama Care");
+      snprintf(s_name, sizeof(s_name), "Beeplet Care");
     }
     s_status = number(it, MESSAGE_KEY_Status, 0);
     if (s_status >= sizeof(statuses)/sizeof(statuses[0])) s_status = 0;
@@ -183,7 +183,7 @@ static void menu(GContext *ctx) {
   int cx = s_w/2, top = small ? 0 : s_h == 260 ? 10 : 4;
   int length = small ? 140 : 160;
   text(ctx,s_name,small ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD,
-       cx-length/2,top,length,small ? 21 : 29,MINT,GTextAlignmentCenter);
+       cx-length/2,top,length,small ? 21 : 29,ACCENT,GTextAlignmentCenter);
   meter(ctx,1,cx-62,top+(small ? 24 : 34),s_food,GColorWhite);
   meter(ctx,7,cx+8,top+(small ? 24 : 34),s_mood,WARM);
   for (int delta=-1; delta<=1; delta++) {
@@ -194,7 +194,7 @@ static void menu(GContext *ctx) {
     int left = cx-s_half;
     GColor ink = focused ? GColorBlack : ready ? GColorWhite : SOFT;
     if (focused) {
-      graphics_context_set_fill_color(ctx,ready ? MINT : SOFT);
+      graphics_context_set_fill_color(ctx,ready ? ACCENT : SOFT);
       graphics_fill_rect(ctx,GRect(left,y-s_row/2+1,2*s_half,s_row-2),9,GCornersAll);
     }
     int start = left + (small ? 5 : 10);
@@ -218,7 +218,7 @@ static void menu(GContext *ctx) {
     if (s_recent < 4) caption = result[s_recent];
   }
   text(ctx,caption,small ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD,
-       cx-68,s_center+s_row*3/2+(small ? 0 : 4),136,22,MINT,GTextAlignmentCenter);
+       cx-68,s_center+s_row*3/2+(small ? 0 : 4),136,22,ACCENT,GTextAlignmentCenter);
 }
 
 static void draw(Layer *layer, GContext *ctx) {
@@ -227,9 +227,9 @@ static void draw(Layer *layer, GContext *ctx) {
   if (s_phase == READY) { menu(ctx); return; }
   int cx = s_w/2;
   bool small = s_w==144;
-  const char *title = "Tama Care", *message = "Lettura in corso", *button = NULL;
+  const char *title = "Beeplet Care", *message = "Lettura in corso", *button = NULL;
   int symbol = 9;
-  GColor accent = MINT;
+  GColor accent = ACCENT;
   if (s_phase == CONFIRM) {
     title = titles[s_choice];
     message = prompts[s_choice];
@@ -242,7 +242,7 @@ static void draw(Layer *layer, GContext *ctx) {
     // One spinner step per result check, no extra redraw timer.
     if (s_pulse) {
       for (int i=0; i<3; ++i) {
-        graphics_context_set_fill_color(ctx,i == (s_pulse-1)%3 ? MINT : SOFT);
+        graphics_context_set_fill_color(ctx,i == (s_pulse-1)%3 ? ACCENT : SOFT);
         graphics_fill_circle(ctx,GPoint(cx-14+14*i,s_h/2+(small ? 48 : 65)),
                              i == (s_pulse-1)%3 ? 5 : 2);
       }
@@ -252,17 +252,17 @@ static void draw(Layer *layer, GContext *ctx) {
     accent = WARM;
     symbol = 10;
     switch (s_phase) {
-      case SETUP: title = "Collega Tama Care"; message = "Apri le impostazioni nell’app Pebble.";
-        symbol = 7; accent = MINT; break;
+      case SETUP: title = "Collega Beeplet"; message = "Apri le impostazioni nell’app Pebble.";
+        symbol = 7; accent = ACCENT; break;
       case OFFLINE: title = "Senza risposta"; message = "Verifica telefono e server."; break;
       case DONE: title = titles[s_work]; message = s_work == SITTER ? "Tata attiva per un’ora" : "Cura completata";
-        accent = MINT; symbol = 8; break;
+        accent = ACCENT; symbol = 8; break;
       case LOST: title = "Partita finita"; message = "Questa volta hai perso."; break;
       case FAILED: title = "Cura interrotta"; message = "Controlla lo stato prima di riprovare."; break;
       case DENIED: title = "Stato cambiato"; message = "Aggiorna prima di scegliere una cura."; break;
       case LAUNCH_ERROR: title = "Apri TE4P"; message = "Verifica il permesso di avvio o usa Quick Launch."; break;
-      case LAUNCHED: title = "TE4P"; message = "Avvio richiesto"; symbol = 8; accent = MINT; break;
-      case UNKNOWN: title = "Esito incerto"; message = "Controlla in Tama Link. Nessun altro invio."; break;
+      case LAUNCHED: title = "TE4P"; message = "Avvio richiesto"; symbol = 8; accent = ACCENT; break;
+      case UNKNOWN: title = "Esito incerto"; message = "Controlla in Beeplet. Nessun altro invio."; break;
       default: break;
     }
   }

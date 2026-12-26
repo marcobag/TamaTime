@@ -87,6 +87,7 @@ test('configuration is separate, never leaks credentials or crosses the game pat
     assert.ok(!p.urls[0].includes(secret));
   }
   assert.ok(p.urls[0].includes('ID salvato'));
+  assert.ok(p.urls[0].includes('Beeplet Care'));
   assert.equal(p.requests[0].headers['x-pebble-id'], valid.PebbleID);
   assert.equal(p.requests[0].url, valid.APIServerUrl + '/quick');
   assert.equal(p.requests[0].method, 'GET');

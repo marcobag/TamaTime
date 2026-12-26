@@ -9,9 +9,9 @@
         "tamagotchi",
         "pet"
     ],
-    "name": "tamatime-link",
+    "name": "beeplet",
     "pebble": {
-        "displayName": "TamaTime Link",
+        "displayName": "Beeplet",
         "enableMultiJS": true,
         "messageKeys": [
             "Button",
@@ -177,7 +177,7 @@
                         "tama.example"
                     ]
                 },
-                "reason": "Sincronizza il quadrante e, se attivo, lo storico batteria con Tama Link.",
+                "reason": "Sincronizza il quadrante e, se attivo, lo storico batteria con Beeplet.",
                 "required": true
             },
             {
@@ -187,5 +187,5 @@
             }
         ]
     },
-    "version": "4.0.0"
+    "version": "4.1.0"
 }

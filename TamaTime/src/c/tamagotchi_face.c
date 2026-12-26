@@ -775,7 +775,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
     accept_motion(packet->value->data, packet->length, iter);
     return;
   }
-  // Old Tama Link servers have no motion header. Preserve their original LCD.
+  // Old Beeplet servers have no motion header. Preserve their original LCD.
   Tuple *ram = dict_find(iter, MESSAGE_KEY_STATEmemory);
   Tuple *attention = dict_find(iter, MESSAGE_KEY_STATEshowing_attention_icon);
   if (ram && ram->type == TUPLE_BYTE_ARRAY && ram->length == MEM_BUFFER_SIZE &&

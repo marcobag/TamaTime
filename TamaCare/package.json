@@ -1,13 +1,13 @@
 {
-    "name": "tama-care",
+    "name": "beeplet-care",
     "author": "marcobag",
-    "version": "4.0.0",
+    "version": "4.1.0",
     "dependencies": {
         "@rebble/clay": "^1.0.8"
     },
     "keywords": ["pebble", "pet", "companion"],
     "pebble": {
-        "displayName": "Tama Care",
+        "displayName": "Beeplet Care",
         "enableMultiJS": true,
         "messageKeys": [
             "Action", "Ticket", "Phase", "Mask", "PetName", "Food", "Mood",

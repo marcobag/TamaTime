@@ -114,7 +114,7 @@ test('new install starts in wrist mode, no request before setup, Clay choices pe
   restarted.emit('showConfiguration');
   const html = restarted.urls[0];
   assert.ok(html.startsWith('data:text/html;charset=utf-8,'));
-  for (const label of ['Al gesto del polso', 'Sempre in movimento', 'Statico', 'ID salvato', 'Alla luce',
+  for (const label of ['Beeplet', 'Al gesto del polso', 'Sempre in movimento', 'Statico', 'ID salvato', 'Alla luce',
     'Stile Studio', 'Storico batteria', '7 giorni']) {
     assert.ok(html.includes(label));
   }
@@ -174,6 +174,16 @@ test('watch activity rides one minute fetch, supports named and numeric keys and
   assert.equal(p.timers.length, 0);
   assert.equal(p.store.size, 1);
   assert.deepEqual(p.logs, []);
+});
+
+test('Beeplet restores the 4.0 connection, full-time motion and Living World on startup', () => {
+  const p = phone({...valid, MotionMode: 1, Style: 2, SecondLook: true, SwapScreens: true, PowerHistory: false});
+  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 0, SwapScreens: 1, Studio: 2}]);
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].url, URL_BASE + '/state');
+  assert.equal(p.requests[0].headers['x-pebble-id'], ID);
+  assert.equal(p.requests[0].headers['X-Tama-Power'], undefined);
+  assert.equal(p.store.size, 1);
 });
 
 test('light mode and privacy settings survive upgrade, restart and older config forms', () => {

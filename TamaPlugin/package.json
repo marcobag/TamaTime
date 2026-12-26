@@ -1,14 +1,14 @@
 {
-  "name": "tama-link-plugin",
+  "name": "beeplet-plugin",
   "author": "marcobag",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "test": "node --test ../test/plugin.test.cjs"
   },
   "pebble": {
     "projectType": "plugin",
-    "displayName": "Tama Link",
+    "displayName": "Beeplet",
     "uuid": "7207a7d5-5c41-42a9-a45e-e2f721deb0a1",
     "sdkVersion": "3",
     "configPage": "config.html",
@@ -16,12 +16,12 @@
       {
         "name": "Internet",
         "parameters": { "domains": ["tama.example"] },
-        "reason": "Per leggere lo stato del tuo Tamagotchi dal server Tama Link.",
+        "reason": "Per leggere lo stato del tuo Tamagotchi dal server Beeplet.",
         "required": true
       },
       {
         "name": "LocalNetwork",
-        "reason": "Solo se Tama Link si trova nella tua rete locale.",
+        "reason": "Solo se Beeplet si trova nella tua rete locale.",
         "required": false
       }
     ],
