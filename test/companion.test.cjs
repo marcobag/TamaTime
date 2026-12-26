@@ -12,12 +12,14 @@ const ID = 'my-private-watch-id';
 const valid = { APIServerUrl: URL_BASE, PebbleID: ID, MotionMode: '0',
   SwapScreens: false, UseSeconds: false };
 const image = [1, ...Array(69).fill(0)];
+const bundle = process.env.PBW_PATH && require('node:child_process').execFileSync('unzip',
+  ['-p', path.resolve(process.env.PBW_PATH), 'pebble-js-app.js'], {encoding: 'utf8'});
 
 // Exercise the same Clay package loaded by the SDK. No live Pebble or server.
-function phone(saved = valid) {
+function phone(saved = valid, rejectPower = false) {
   const handlers = {}, sent = [], pending = [], requests = [], timers = [], logs = [], urls = [];
   const store = new Map([['TAMATIME_LINK', JSON.stringify(saved)]]);
-  const keys = { RequestState: 101 };
+  const keys = { RequestState: 10007, Draws: 10014 };
   let now = 100000;
   function emit(name, event) {
     for (const fn of handlers[name] || []) fn(event);
@@ -25,7 +27,10 @@ function phone(saved = valid) {
   class Xhr {
     constructor() { this.headers = {}; }
     open(method, url) { this.method = method; this.url = url; }
-    setRequestHeader(k, v) { this.headers[k] = v; }
+    setRequestHeader(k, v) {
+      if (rejectPower && k === 'X-Tama-Power') throw new Error('Rejected optional header');
+      this.headers[k] = v;
+    }
     send() { requests.push(this); }
     abort() { this.aborted = true; this.onabort(); }
     respond(data, status = 200) {
@@ -60,17 +65,21 @@ function phone(saved = valid) {
     vm.runInContext('(function(module, exports){' + src + '\n})', ctx, {filename: file})(mod, mod.exports);
     return mod.exports;
   }
-  modules['@rebble/clay'] = load('node_modules/@rebble/clay/src/js/index.js');
-  modules['./config'] = load('src/pkjs/config.js');
-  load('src/pkjs/index.js');
+  if (bundle) {
+    vm.runInContext(bundle, ctx, {filename: 'pebble-js-app.js'});
+  } else {
+    modules['@rebble/clay'] = load('node_modules/@rebble/clay/src/js/index.js');
+    modules['./config'] = load('src/pkjs/config.js');
+    load('src/pkjs/index.js');
+  }
   emit('ready');
   return {
     sent, requests, timers, logs, urls, emit, pending, store,
     ack() { pending.shift()[0](); },
     nack() { pending.shift()[1](); },
-    request(time = 60000, key = 'RequestState') {
+    request(time = 60000, payload = {RequestState: 1}) {
       now += time;
-      emit('appmessage', { payload: { [key]: 1 } });
+      emit('appmessage', {payload});
     },
     save(values, encode = true) {
       const fields = Object.entries({...valid, ...values}).map(([k, value]) => [k, {value}]);
@@ -80,14 +89,14 @@ function phone(saved = valid) {
   };
 }
 
-test('new install starts in wrist mode, no request before setup, all three Clay choices persist', () => {
+test('new install starts in wrist mode, no request before setup, Clay choices persist', () => {
   const p = phone(null);
-  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 0, MotionMode: 0, UseSeconds: 0, SwapScreens: 0}]);
+  assert.deepEqual(p.sent, [{JSReady: 1, Configured: 0, MotionMode: 0, UseSeconds: 0, SwapScreens: 0, Studio: 1}]);
   p.ack();
   p.request();
   assert.equal(p.requests.length, 0);
   p.save({APIServerUrl: URL_BASE + '/', MotionMode: '1', UseSeconds: true, SwapScreens: true});
-  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 1, SwapScreens: 1});
+  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 1, UseSeconds: 1, SwapScreens: 1, Studio: 1});
   assert.equal(p.requests.length, 1);
   p.ack();
   p.save({PebbleID: '', MotionMode: '2'}, false);
@@ -99,7 +108,8 @@ test('new install starts in wrist mode, no request before setup, all three Clay 
   restarted.emit('showConfiguration');
   const html = restarted.urls[0];
   assert.ok(html.startsWith('data:text/html;charset=utf-8,'));
-  for (const label of ['Al gesto del polso', 'Sempre in movimento', 'Statico', 'ID salvato']) {
+  for (const label of ['Al gesto del polso', 'Sempre in movimento', 'Statico', 'ID salvato', 'Alla luce',
+    'Stile Studio', 'Storico batteria', '7 giorni']) {
     assert.ok(html.includes(label));
   }
   for (const secret of [ID, 'private-account-token', 'private-watch-token']) {
@@ -122,11 +132,87 @@ test('one read-only fetch at startup, no overlapping fetch or watch transfer, no
   p.ack();
   p.request(50);
   assert.equal(p.requests.length, 1);
-  p.request(60000, 101);
+  p.request(60000, {10007: 1});
   assert.equal(p.requests.length, 2);
+  assert.deepEqual(p.requests[1].headers, first.headers);
   assert.equal(p.timers.length, 0);
   for (const secret of [URL_BASE, ID, 'private-state']) assert.ok(!JSON.stringify(p.sent).includes(secret));
   assert.deepEqual(p.logs, []);
+});
+
+test('watch activity rides one minute fetch, supports named and numeric keys and never replays', () => {
+  const p = phone({...valid, MotionMode: '1', SwapScreens: true});
+  assert.equal(p.sent[0].MotionMode, 1);
+  assert.equal(p.sent[0].SwapScreens, 1);
+  assert.equal(p.sent[0].Studio, 1);
+  p.ack();
+  const samples = [
+    [{RequestState: 0x50001000, Draws: 0}, '1,0,0,0,0,0,1,0,0,0,0'],
+    [{10007: 0x539f2fcd, 10014: 65535}, '1,77,1,1,3,1,2,159,1,1,65535'],
+    [{RequestState: 0x50027564, Draws: 1}, '1,100,0,1,2,0,7,2,0,0,1'],
+    [{RequestState: 0x52321263, Draws: 60}, '1,99,0,0,1,0,1,50,0,1,60']
+  ];
+  p.request(100, samples[0][0]);
+  assert.equal(p.requests.length, 1);
+  for (const [payload, header] of samples) {
+    p.request(60000, payload);
+    const xhr = p.requests.at(-1);
+    assert.equal(xhr.url, URL_BASE + '/state');
+    assert.deepEqual(xhr.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Power': header});
+    xhr.ontimeout();
+  }
+  p.request();
+  assert.equal(p.requests.at(-1).headers['X-Tama-Power'], undefined);
+  assert.equal(p.requests.length, samples.length + 2);
+  assert.equal(p.sent.length, 1);
+  assert.equal(p.timers.length, 0);
+  assert.equal(p.store.size, 1);
+  assert.deepEqual(p.logs, []);
+});
+
+test('light mode and privacy settings survive upgrade, restart and older config forms', () => {
+  const p = phone();
+  p.ack();
+  p.save({PebbleID: '', MotionMode: '3', Studio: false, PowerHistory: false});
+  assert.deepEqual(p.sent.at(-1), {JSReady: 1, Configured: 1, MotionMode: 3, UseSeconds: 0, SwapScreens: 0, Studio: 0});
+  p.ack();
+  p.save({PebbleID: '', MotionMode: '3'});
+  assert.equal(p.requests.length, 1);
+  const restarted = phone(JSON.parse(p.store.get('TAMATIME_LINK')));
+  assert.deepEqual(restarted.sent[0], p.sent.at(-1));
+  restarted.ack();
+  const data = {RequestState: 0x539f2fcd, Draws: 8};
+  restarted.request(60000, data);
+  assert.deepEqual(restarted.requests[1].headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1'});
+  restarted.save({PebbleID: '', Studio: true, PowerHistory: true});
+  assert.equal(restarted.requests.length, 2);
+  restarted.ack();
+  restarted.request(60000, data);
+  assert.equal(restarted.requests[2].headers['X-Tama-Power'], '1,77,1,1,3,1,2,159,1,1,8');
+});
+
+test('invalid samples do not block regular sync or leak into request headers', () => {
+  const p = phone();
+  p.ack();
+  const words = [1, 0x50000000, 0x50008000, 0x50001065, 0x50a01000, 0x54001000,
+    0x58001000, 0x60001000, 0x150001000, 0x50001000 + 0.1, '1342181376', null];
+  const counts = [-1, 0.5, 65536, '42', null, undefined];
+  for (const payload of [...words.map(RequestState => ({RequestState, Draws: 1})),
+    ...counts.map(Draws => ({RequestState: 0x50001000, Draws}))]) {
+    p.request(60000, payload);
+    assert.deepEqual(p.requests.at(-1).headers, p.requests[0].headers);
+  }
+  assert.equal(p.requests.length, words.length + counts.length + 1);
+});
+
+test('rejecting the optional battery header still delivers the animation without a retry', () => {
+  const p = phone(valid, true);
+  p.ack();
+  p.request(60000, {RequestState: 0x52321263, Draws: 60});
+  assert.equal(p.requests.length, 2);
+  assert.deepEqual(p.requests[1].headers, p.requests[0].headers);
+  p.requests[1].respond({motion: image});
+  assert.deepEqual(p.sent.at(-1), {MotionData: image});
 });
 
 test('legacy server sends only memory and attention flag', () => {

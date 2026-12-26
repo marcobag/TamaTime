@@ -9,13 +9,14 @@
 #include <time.h>
 
 typedef int Window, Layer, GBitmap, BitmapLayer, GContext, TimeUnits, AccelAxisType;
-typedef struct { int charge_percent; bool is_charging; } BatteryChargeState;
+typedef struct { uint8_t charge_percent; bool is_charging, is_plugged; } BatteryChargeState;
+#define TEST_BACKLIGHT 1
 enum { MINUTE_UNIT, SECOND_UNIT, APP_MSG_OK, TUPLE_BYTE_ARRAY,
        RESOURCE_ID_BG_IMAGE_BW_SCREEN, RESOURCE_ID_BG_IMAGE_BW, RESOURCE_ID_ICON8 };
 enum { MESSAGE_KEY_JSReady, MESSAGE_KEY_Configured, MESSAGE_KEY_MotionData,
        MESSAGE_KEY_STATEmemory, MESSAGE_KEY_STATEshowing_attention_icon,
        MESSAGE_KEY_UseSeconds, MESSAGE_KEY_SwapScreens, MESSAGE_KEY_MotionMode,
-       MESSAGE_KEY_RequestState, KEY_COUNT };
+       MESSAGE_KEY_RequestState, MESSAGE_KEY_Draws, KEY_COUNT };
 
 // Timers are one-shot. Callbacks run at their deadline and can re-arm themselves.
 typedef struct { unsigned due; void (*callback)(void *); void *data; } AppTimer;
@@ -65,11 +66,36 @@ static Tuple *dict_find(DictionaryIterator *it, int key) {
 static int sends, buzzes, settings[64];
 static bool saved[64];
 static void (*on_tap)(AccelAxisType, int32_t);
+static void (*on_light)(bool);
+static BatteryChargeState battery = {80, false, false};
+static bool quiet_time, fail_begin, fail_send;
 static DictionaryIterator outbox;
-#define app_message_outbox_begin(out) (*(out) = &outbox, APP_MSG_OK)
-#define dict_write_uint8(it,key,v) assert((it) == &outbox && (key) == MESSAGE_KEY_RequestState && (v) == 1)
-#define dict_write_end(it) ((void)0)
-#define app_message_outbox_send() (++sends)
+static uint32_t sent_word;
+static uint16_t sent_draws;
+static int app_message_outbox_begin(DictionaryIterator **out) {
+  if (fail_begin) return -1;
+  memset(&outbox, 0, sizeof(outbox));
+  *out = &outbox;
+  return APP_MSG_OK;
+}
+static void dict_write_uint32(DictionaryIterator *it, int key, uint32_t value) {
+  assert(it == &outbox && key == MESSAGE_KEY_RequestState && !it->field[key].length);
+  it->field[key].length = sizeof(value);
+  sent_word = value;
+}
+static void dict_write_uint16(DictionaryIterator *it, int key, uint16_t value) {
+  assert(it == &outbox && key == MESSAGE_KEY_Draws && !it->field[key].length);
+  it->field[key].length = sizeof(value);
+  sent_draws = value;
+}
+static void dict_write_end(DictionaryIterator *it) {
+  assert(it->field[MESSAGE_KEY_RequestState].length == 4 && it->field[MESSAGE_KEY_Draws].length == 2);
+}
+static int app_message_outbox_send(void) {
+  ++sends;
+  return fail_send ? -1 : APP_MSG_OK;
+}
+#define quiet_time_is_active() quiet_time
 #define vibes_long_pulse() (++buzzes)
 #define persist_exists(k) saved[k]
 #define persist_read_bool(k) (saved[k] && settings[k])
@@ -79,7 +105,9 @@ static DictionaryIterator outbox;
 #define persist_delete(k) (saved[k] = false)
 #define accel_tap_service_subscribe(handler) (on_tap = (handler))
 #define accel_tap_service_unsubscribe() (on_tap = NULL)
-#define battery_state_service_peek() ((BatteryChargeState){80, false})
+#define backlight_service_subscribe(handler) (on_light = (handler))
+#define backlight_service_unsubscribe() (on_light = NULL)
+#define battery_state_service_peek() battery
 #define clock_is_24h_style() true
 
 // Ignore drawing, the event loop and system subscriptions. Tests inspect the LCD.

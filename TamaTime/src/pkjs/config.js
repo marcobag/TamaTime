@@ -8,14 +8,20 @@ module.exports = function (settings) {
       items: [
         { type: 'heading', defaultValue: 'Quadrante' },
         {
+          type: 'toggle', messageKey: 'Studio', label: 'Stile Studio',
+          defaultValue: settings.Studio,
+          description: 'Nuovo quadrante per Pebble Time 2 e Round 2. Disattivalo per tornare allo stile classico.'
+        },
+        {
           type: 'radiogroup', messageKey: 'MotionMode', label: 'Movimento',
           defaultValue: String(settings.MotionMode),
           options: [
             { label: 'Al gesto del polso', value: '0' },
+            { label: 'Alla luce', value: '3' },
             { label: 'Sempre in movimento', value: '1' },
             { label: 'Statico', value: '2' }
           ],
-          description: 'Un colpetto o una rotazione del polso avvia una breve passeggiata. Il movimento continuo consuma più batteria. Il quadrante si aggiorna una volta al minuto in tutte le modalità.'
+          description: 'Alla luce anima il quadrante per 4 secondi quando si accende la retroilluminazione su Time 2, Round 2 e 2 Duo. Sui modelli precedenti usa il gesto. Sempre in movimento consuma di più. Il sync resta al minuto.'
         },
         {
           type: 'toggle', messageKey: 'SwapScreens', label: 'Tamagotchi in grande',
@@ -31,6 +37,11 @@ module.exports = function (settings) {
       type: 'section',
       items: [
         { type: 'heading', defaultValue: 'Collegamento a Tama Link' },
+        {
+          type: 'toggle', messageKey: 'PowerHistory', label: 'Storico batteria',
+          defaultValue: settings.PowerHistory,
+          description: 'A ogni sincronizzazione invia carica, modello, impostazioni e attività del quadrante al tuo server Tama Link. Lo storico resta associato al tuo ID per 7 giorni. Puoi interrompere l’invio in qualsiasi momento.'
+        },
         {
           type: 'input', messageKey: 'APIServerUrl', label: 'Indirizzo del quadrante',
           defaultValue: settings.APIServerUrl,

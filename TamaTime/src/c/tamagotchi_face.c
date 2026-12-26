@@ -7,8 +7,8 @@
 #define VRAM_SIZE 77
 #define BYTES_PER_LINE 32
 #define BITS_PER_BYTE 8
-enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY };
-enum { ON_GESTURE, ALWAYS, STILL };
+enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY };
+enum { ON_GESTURE, ALWAYS, STILL, ON_LIGHT };
 enum { GLANCE_MS = 4000, EXPIRE_MS = 125000 };
 
 static Window *s_main_window;
@@ -27,6 +27,39 @@ static bool s_stale, s_low, s_listening;
 static bool s_focused = true;
 static time_t s_last_gesture;
 static int s_prev_minute = -1;
+static uint16_t s_draws;
+static BatteryChargeState s_power;
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+#define HAS_STUDIO
+static bool s_studio, s_has_image;
+static Layer *s_dial;
+static void select_layout(void);
+#endif
+#if defined(HAS_STUDIO) || defined(PBL_PLATFORM_FLINT) || defined(TEST_BACKLIGHT)
+#define HAS_LIGHT
+static bool s_listening_light;
+#endif
+
+static bool glancing(void) {
+  return s_mode == ON_GESTURE || s_mode == ON_LIGHT;
+}
+
+static uint8_t supported_mode(uint8_t mode) {
+#ifdef HAS_LIGHT
+  if (mode == ON_LIGHT) return mode;
+#endif
+  return mode <= STILL ? mode : ON_GESTURE;
+}
+
+static void refresh_status(void) {
+#ifdef HAS_STUDIO
+  if (s_studio) {
+    layer_mark_dirty(s_dial);
+    return;
+  }
+#endif
+  layer_mark_dirty(s_icons_layer);
+}
 
 static void requestStateFromServer(void);
 static void update_time(bool (*screen)[LCD_WIDTH]);
@@ -37,6 +70,12 @@ static bool (*pet_lcd(void))[LCD_WIDTH] {
 }
 
 static void refresh_pet(void) {
+#ifdef HAS_STUDIO
+  if (s_studio) {
+    layer_mark_dirty(s_dial);
+    return;
+  }
+#endif
   layer_mark_dirty(s_time_on_big_screen ? s_small_screen_layer : s_screen_layer);
 }
 
@@ -57,6 +96,10 @@ static void refresh_background(void) {
 #endif
   bitmap_layer_set_bitmap(s_background_layer, NULL);
   if (s_bitmap_bg) gbitmap_destroy(s_bitmap_bg);
+  s_bitmap_bg = NULL;
+#ifdef HAS_STUDIO
+  if (s_studio) return;
+#endif
   s_bitmap_bg = gbitmap_create_with_resource(resource);
   bitmap_layer_set_bitmap(s_background_layer, s_bitmap_bg);
 }
@@ -66,7 +109,8 @@ static void schedule_step(void);
 static void advance(void *data) {
   s_step_timer = NULL;
   if (!s_motion.count || s_stale || !s_focused || s_mode == STILL) return;
-  if (s_mode == ON_GESTURE && (!s_glance_ms || s_low)) return;
+  if (glancing() && (!s_glance_ms || s_low)) return;
+  if (s_draws < UINT16_MAX) ++s_draws;
   if (++s_index >= s_motion.count) s_index = 0;
   schedule_step();
   refresh_pet();
@@ -77,7 +121,7 @@ static void schedule_step(void) {
   cancel_timer(&s_step_timer);
   uint16_t hold = motion_frame(&s_motion, s_index, pet_lcd());
   if (!hold || !s_focused || s_stale || s_mode == STILL) return;
-  if (s_mode == ON_GESTURE) {
+  if (glancing()) {
     if (s_low || s_glance_ms <= hold) {
       s_glance_ms = 0;
       return;
@@ -87,9 +131,8 @@ static void schedule_step(void) {
   s_step_timer = app_timer_register(hold, advance, NULL);
 }
 
-static void gesture(AccelAxisType axis, int32_t direction) {
-  if (s_mode != ON_GESTURE || !s_motion.count || s_stale || !s_focused ||
-      s_low || s_step_timer) return;
+static void glance(void) {
+  if (!s_motion.count || s_stale || !s_focused || s_low || s_step_timer) return;
   time_t now = time(NULL);
   if (now >= s_last_gesture && now - s_last_gesture < 8) return;
   s_last_gesture = now;
@@ -97,12 +140,32 @@ static void gesture(AccelAxisType axis, int32_t direction) {
   advance(NULL);
 }
 
+static void gesture(AccelAxisType axis, int32_t direction) {
+  if (s_mode == ON_GESTURE) glance();
+}
+
+#ifdef HAS_LIGHT
+static void light_changed(bool on) {
+  if (on && s_mode == ON_LIGHT) glance();
+}
+#endif
+
 static void update_listening(void) {
-  bool listen = s_mode == ON_GESTURE && s_motion.count && !s_stale && s_focused && !s_low;
-  if (listen == s_listening) return;
-  if (listen) accel_tap_service_subscribe(gesture);
-  else accel_tap_service_unsubscribe();
-  s_listening = listen;
+  bool ready = s_motion.count && !s_stale && s_focused && !s_low;
+  bool tap = ready && s_mode == ON_GESTURE;
+  if (tap != s_listening) {
+    if (tap) accel_tap_service_subscribe(gesture);
+    else accel_tap_service_unsubscribe();
+    s_listening = tap;
+  }
+#ifdef HAS_LIGHT
+  bool light = ready && s_mode == ON_LIGHT;
+  if (light != s_listening_light) {
+    if (light) backlight_service_subscribe(light_changed);
+    else backlight_service_unsubscribe();
+    s_listening_light = light;
+  }
+#endif
 }
 
 static void suspend_playback(void) {
@@ -118,8 +181,12 @@ static void focus_changed(bool focused) {
 }
 
 static void battery_changed(BatteryChargeState battery) {
-  s_low = !battery.is_charging && battery.charge_percent <= 10;
-  if (s_low && s_mode == ON_GESTURE) suspend_playback();
+  s_power = battery;
+#ifdef HAS_STUDIO
+  if (s_studio) refresh_status();
+#endif
+  s_low = !battery.is_charging && !battery.is_plugged && battery.charge_percent <= 10;
+  if (s_low && glancing()) suspend_playback();
   update_listening();
 }
 
@@ -128,10 +195,13 @@ static void expire(void *data) {
   s_stale = true;
   suspend_playback();
   update_listening();
-  layer_mark_dirty(s_icons_layer);
+  refresh_status();
 }
 
 static void mark_received(bool attention, uint8_t flags) {
+#ifdef HAS_STUDIO
+  s_has_image = true;
+#endif
   cancel_timer(&s_expiry);
   s_stale = (flags & MOTION_STALE) != 0;
   if (!s_stale) {
@@ -141,13 +211,13 @@ static void mark_received(bool attention, uint8_t flags) {
   if (!s_stale && !(flags & MOTION_PAUSED) && attention != s_showingAttentionIcon) {
     s_showingAttentionIcon = attention;
     persist_write_bool(ALERT_KEY, attention);
-    if (attention) {
+    if (attention && !quiet_time_is_active()) {
       // A vibration can trigger older firmware's tap detector.
       s_last_gesture = time(NULL);
       vibes_long_pulse();
     }
   }
-  layer_mark_dirty(s_icons_layer);
+  refresh_status();
   update_listening();
 }
 
@@ -185,15 +255,29 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_swap = swap->value->uint8 != 0;
     save_flag(TIME_ON_BIG_SCREEN_KEY, !s_swap);
   }
-  if (mode && mode->length && mode->value->uint8 <= STILL && s_mode != mode->value->uint8) {
-    s_mode = mode->value->uint8;
+#ifdef HAS_STUDIO
+  Tuple *studio = dict_find(iter, MESSAGE_KEY_Studio);
+  if (studio && studio->length && s_studio != (studio->value->uint8 != 0)) {
+    s_studio = !s_studio;
+    save_flag(STUDIO_KEY, s_studio);
+    select_layout();
+  }
+#endif
+  if (mode && mode->length && mode->value->uint8 <= ON_LIGHT &&
+      s_mode != supported_mode(mode->value->uint8)) {
+    s_mode = supported_mode(mode->value->uint8);
+    s_draws = 0;
     persist_write_int(MOTION_MODE_KEY, s_mode);
     suspend_playback();
   }
   if (!configured) {
+#ifdef HAS_STUDIO
+    s_has_image = false;
+#endif
     suspend_playback();
     cancel_timer(&s_expiry);
     s_motion.count = 0;
+    s_draws = 0;
     s_showingAttentionIcon = s_stale = false;
     s_last_gesture = 0;
     if (persist_exists(ALERT_KEY)) persist_delete(ALERT_KEY);
@@ -218,7 +302,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
   update_listening();
   refresh_clock();
   refresh_pet();
-  layer_mark_dirty(s_icons_layer);
+  refresh_status();
 }
 
 // Pixel Font
@@ -608,6 +692,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
     suspend_playback();
     s_motion.count = 0;
     set_screen_to_last_state(ram->value->data);
+    s_motion.flags = 0;
     mark_received(attention->value->uint8 != 0, 0);
   }
 }
@@ -676,13 +761,6 @@ static void DrawArrows(bool (*screen)[LCD_WIDTH], int seconds)
 
 static void update_time(bool (*screen)[LCD_WIDTH])
 {
-  // clear screen used for time
-  ClearScreen(s_time_on_big_screen);
-
-  // draw :
-  SetPixel(screen, 12, 1, 1);
-  SetPixel(screen, 12, 5, 1);
-
   // Get a tm structure
   time_t temp = time(NULL);
   struct tm *tick_time = localtime(&temp);
@@ -694,6 +772,20 @@ static void update_time(bool (*screen)[LCD_WIDTH])
 
 
   if (s_prev_minute >= 0 && minute != s_prev_minute) requestStateFromServer();
+#ifdef HAS_STUDIO
+  if (s_studio) {
+    s_prev_minute = minute;
+    refresh_status();
+    return;
+  }
+#endif
+  // clear screen used for time
+  ClearScreen(s_time_on_big_screen);
+
+  // draw :
+  SetPixel(screen, 12, 1, 1);
+  SetPixel(screen, 12, 5, 1);
+
   if (clock_is_24h_style())
   {
     hour = tick_time->tm_hour;
@@ -781,6 +873,31 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_time(s_time_on_big_screen ? s_screen_buffer : s_small_screen_buffer);
 }
 
+#ifdef HAS_STUDIO
+#include "studio.h"
+
+static void select_layout(void) {
+  layer_set_hidden(s_dial, !s_studio);
+  layer_set_hidden(bitmap_layer_get_layer(s_background_layer), s_studio);
+  layer_set_hidden(s_screen_layer, s_studio);
+  layer_set_hidden(s_small_screen_layer, s_studio);
+  layer_set_hidden(s_icons_layer, s_studio);
+  refresh_background();
+}
+
+static void area_changed(void *context) {
+  if (s_studio) refresh_status();
+}
+
+static void dial_update(Layer *layer, GContext *ctx) {
+  GRect view = layer_get_unobstructed_bounds(layer);
+  time_t now = time(NULL);
+  studio_draw(ctx, view, localtime(&now), pet_lcd(), s_power, s_mode,
+              !s_time_on_big_screen, time_units == SECOND_UNIT, s_configured,
+              s_stale, s_showingAttentionIcon, s_motion.flags & MOTION_PAUSED, s_has_image);
+}
+#endif
+
 static void main_window_load(Window *window) {
   // Get information about the Window
   Layer *window_layer = window_get_root_layer(window);
@@ -797,7 +914,9 @@ static void main_window_load(Window *window) {
 #endif
   bitmap_layer_set_compositing_mode(s_background_layer, GCompOpSet);
 
+#ifndef HAS_STUDIO
   refresh_background();
+#endif
 
   // Add it as a child layer to the Window's root layer
   layer_add_child(window_layer, bitmap_layer_get_layer(s_background_layer));
@@ -849,10 +968,23 @@ static void main_window_load(Window *window) {
 
   // Add to window
   layer_add_child(window_layer, s_small_screen_layer);
+#ifdef HAS_STUDIO
+  s_dial = layer_create(layer_get_bounds(window_layer));
+  layer_set_update_proc(s_dial, dial_update);
+  layer_add_child(window_layer, s_dial);
+  select_layout();
+  unobstructed_area_service_subscribe((UnobstructedAreaHandlers) {
+    .did_change = area_changed
+  }, NULL);
+#endif
 
 }
 
 static void main_window_unload(Window *window) {
+#ifdef HAS_STUDIO
+  unobstructed_area_service_unsubscribe();
+  layer_destroy(s_dial);
+#endif
   bitmap_layer_destroy(s_background_layer);
   if (s_bitmap_bg) gbitmap_destroy(s_bitmap_bg);
   if (s_bitmap_icon8) gbitmap_destroy(s_bitmap_icon8);
@@ -865,10 +997,35 @@ static void requestStateFromServer(void) {
   if (!s_configured) return;
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
-  dict_write_uint8(out, MESSAGE_KEY_RequestState, 1);
+  // Version tag 0x5, positive even when transported through signed JS integers.
+  // Read the OS snapshot only. No extra sample timer or radio round trip.
+#if defined(PBL_PLATFORM_EMERY)
+  const unsigned model = 1;
+#elif defined(PBL_PLATFORM_GABBRO)
+  const unsigned model = 2;
+#elif defined(PBL_PLATFORM_FLINT)
+  const unsigned model = 3;
+#elif defined(PBL_PLATFORM_BASALT)
+  const unsigned model = 4;
+#elif defined(PBL_PLATFORM_DIORITE)
+  const unsigned model = 5;
+#elif defined(PBL_PLATFORM_CHALK)
+  const unsigned model = 6;
+#else
+  const unsigned model = 7;
+#endif
+  BatteryChargeState p = battery_state_service_peek();
+  uint32_t word = 0x50000000u | p.charge_percent | (p.is_charging << 7) |
+    (p.is_plugged << 8) | (s_mode << 9) | ((time_units == SECOND_UNIT) << 11) |
+    (model << 12) | (s_motion.count << 16) | (!s_time_on_big_screen << 24);
+#ifdef HAS_STUDIO
+  word |= s_studio << 25;
+#endif
+  dict_write_uint32(out, MESSAGE_KEY_RequestState, word);
+  dict_write_uint16(out, MESSAGE_KEY_Draws, s_draws);
   dict_write_end(out);
   // A missed update expires locally. Never quit the clock on a failed send.
-  app_message_outbox_send();
+  if (app_message_outbox_send() == APP_MSG_OK) s_draws = 0;
 }
 
 static void init(void) {
@@ -877,8 +1034,10 @@ static void init(void) {
   s_showingAttentionIcon = persist_read_bool(ALERT_KEY);
   s_swap = persist_exists(TIME_ON_BIG_SCREEN_KEY) && !persist_read_bool(TIME_ON_BIG_SCREEN_KEY);
   s_time_on_big_screen = !s_configured || !s_swap;
-  s_mode = persist_read_int(MOTION_MODE_KEY);
-  if (s_mode > STILL) s_mode = ON_GESTURE;
+  s_mode = supported_mode(persist_read_int(MOTION_MODE_KEY));
+#ifdef HAS_STUDIO
+  s_studio = !persist_exists(STUDIO_KEY) || persist_read_bool(STUDIO_KEY);
+#endif
   time_units = persist_read_bool(USE_SECONDS_KEY) ? SECOND_UNIT : MINUTE_UNIT;
   s_main_window = window_create();
   window_set_window_handlers(s_main_window, (WindowHandlers) {
@@ -899,7 +1058,8 @@ static void init(void) {
 static void deinit(void) {
   suspend_playback();
   cancel_timer(&s_expiry);
-  if (s_listening) accel_tap_service_unsubscribe();
+  s_focused = false;
+  update_listening();
   app_focus_service_unsubscribe();
   battery_state_service_unsubscribe();
   tick_timer_service_unsubscribe();

@@ -27,7 +27,10 @@
             "PebbleID",
             "Configured",
             "MotionMode",
-            "MotionData"
+            "MotionData",
+            "Draws",
+            "Studio",
+            "PowerHistory"
         ],
         "projectType": "native",
         "resources": {
@@ -163,5 +166,5 @@
             "configurable"
         ]
     },
-    "version": "2.0.0"
+    "version": "3.0.0"
 }

@@ -45,8 +45,10 @@ function clean(input) {
   }
   var mode = Number(input.MotionMode);
   return {
-    APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 ? mode : 0,
-    UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true
+    APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 || mode === 3 ? mode : 0,
+    UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
+    Studio: input.Studio === undefined || input.Studio === true,
+    PowerHistory: input.PowerHistory === undefined || input.PowerHistory === true
   };
 }
 
@@ -76,7 +78,8 @@ function flush() {
   } else if (key === 'settings') {
     payload = {
       JSReady: 1, Configured: options.APIServerUrl ? 1 : 0,
-      MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens
+      MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens,
+      Studio: +options.Studio
     };
   } else {
     payload = pendingImage;
@@ -138,7 +141,23 @@ function screenMessage(data) {
   return null;
 }
 
-function requestState() {
+// Decode only the versioned payload in a watch-initiated minute request.
+// Legacy RequestState=1, startup and configuration fetches carry no sample.
+function powerHeader(data) {
+  if (!data || !options.PowerHistory) return null;
+  var word = 'RequestState' in data ? data.RequestState : data[messageKeys.RequestState];
+  var draws = 'Draws' in data ? data.Draws : data[messageKeys.Draws];
+  if (typeof word !== 'number' || word !== (word >>> 0) || (word & 0xfc000000) !== 0x50000000 ||
+      typeof draws !== 'number' || draws !== (draws & 65535)) return null;
+  var percent = word & 127;
+  var model = (word >>> 12) & 15;
+  var steps = (word >>> 16) & 255;
+  if (percent > 100 || model < 1 || model > 7 || steps > 159) return null;
+  return [1, percent, (word >>> 7) & 1, (word >>> 8) & 1, (word >>> 9) & 3,
+    (word >>> 11) & 1, model, steps, (word >>> 24) & 1, (word >>> 25) & 1, draws].join(',');
+}
+
+function requestState(data) {
   var now = Date.now();
   if (!options.APIServerUrl || (now >= lastRequest && now - lastRequest < 5000)) return;
   cancelRequest();
@@ -165,6 +184,10 @@ function requestState() {
     xhr.timeout = 5000;
     xhr.setRequestHeader('x-pebble-id', options.PebbleID);
     xhr.setRequestHeader('X-Tama-Motion', '1');
+    var power = powerHeader(data);
+    if (power) {
+      try { xhr.setRequestHeader('X-Tama-Power', power); } catch (e) { /* Optional header. */ }
+    }
     xhr.send();
   } catch (e) {
     failed();
@@ -187,9 +210,9 @@ Pebble.addEventListener('ready', function () {
 
 Pebble.addEventListener('appmessage', function (event) {
   var data = event && event.payload;
-  if (data && ('RequestState' in data || messageKeys.RequestState in data)) {
+  if (data && typeof data === 'object' && ('RequestState' in data || messageKeys.RequestState in data)) {
     flush();
-    requestState();
+    requestState(data);
   }
 });
 
@@ -200,7 +223,7 @@ Pebble.addEventListener('showConfiguration', function () {
 });
 
 // Clay's getSettings would also store the raw ID in clay-settings and
-// include it in the next WebView URL. Read the five form fields explicitly.
+// include it in the next WebView URL. Read the form fields explicitly.
 Pebble.addEventListener('webviewclosed', function (event) {
   if (!event || !event.response) return;
   var next;
@@ -212,7 +235,9 @@ Pebble.addEventListener('webviewclosed', function (event) {
     if (!id && url === options.APIServerUrl) id = options.PebbleID;
     next = clean({
       APIServerUrl: url, PebbleID: id, MotionMode: fields.MotionMode.value,
-      UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value
+      UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value,
+      Studio: fields.Studio ? fields.Studio.value === true : options.Studio,
+      PowerHistory: fields.PowerHistory ? fields.PowerHistory.value === true : options.PowerHistory
     });
     if (url && !next.APIServerUrl) return;
     localStorage.setItem(SETTINGS, JSON.stringify(next));

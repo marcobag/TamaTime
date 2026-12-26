@@ -23,6 +23,11 @@ static void settings_message(bool configured, uint8_t mode) {
   prv_inbox_received_handler(&it, NULL);
 }
 
+static void power(uint8_t percent, bool charging, bool plugged) {
+  battery = (BatteryChargeState){percent, charging, plugged};
+  battery_changed(battery);
+}
+
 // Six 500 ms steps at x=0..5 with a closing marker at x=0, or a still at x=7.
 static void receive(uint8_t flags, bool walking) {
   DictionaryIterator it = {0};
@@ -57,6 +62,8 @@ static void continuous(void) {
   tick_handler(NULL, MINUTE_UNIT);
   tick_handler(NULL, SECOND_UNIT);
   assert(sends == 1);
+  // Model 7, six usable poses, always on, 80%, 121 actual advances.
+  assert(sent_word == 0x50067250u && sent_draws == 121 && !s_draws);
   receive(0, true);
   assert(pet_lcd()[0][1]);
   elapse(500);
@@ -113,9 +120,9 @@ static void taps(void) {
   elapse(4000);
   on_tap(0, 1);
   assert(s_step_timer);
-  battery_changed((BatteryChargeState){10, false});
+  power(10, false, false);
   assert(!s_step_timer && !on_tap);
-  battery_changed((BatteryChargeState){10, true});
+  power(10, true, true);
   assert(on_tap);
   focus_changed(false);
   assert(!on_tap);
@@ -127,12 +134,95 @@ static void taps(void) {
   assert(!s_step_timer && pet_lcd()[0][0] && sends == before);
 }
 
+static void light(void) {
+  power(11, false, false);
+  elapse(8000); // previous wrist motion is outside the debounce window
+  settings_message(true, ON_LIGHT);
+  receive(0, true);
+  int before = sends;
+  assert(on_light && !on_tap && !s_draws && !s_step_timer);
+  on_light(false);
+  assert(!s_draws && !s_step_timer);
+  on_light(true);
+  assert(s_draws == 1 && s_step_timer && pet_lcd()[0][1]);
+  elapse(500);
+  on_light(false);
+  on_light(true); // another edge with a timer pending must not extend playback
+  elapse(3500);
+  assert(s_draws == 8 && !s_step_timer);
+  on_light(true);
+  assert(!s_step_timer);
+  elapse(4000);
+  on_light(true);
+  assert(s_draws == 9 && s_step_timer);
+  focus_changed(false);
+  assert(!on_light && !s_step_timer);
+  elapse(8000);
+  focus_changed(true);
+  assert(on_light && !s_step_timer && s_draws == 9);
+  on_light(true);
+  power(10, false, false);
+  assert(!on_light && !s_step_timer && s_draws == 10);
+  power(10, false, true);
+  assert(on_light && !s_step_timer);
+  elapse(8000);
+  on_light(true);
+  assert(s_step_timer && s_draws == 11);
+  elapse(EXPIRE_MS);
+  assert(s_stale && !on_light && !s_step_timer && sends == before);
+}
+
+static void telemetry(void) {
+  settings_message(true, STILL);
+  power(77, true, true);
+  DictionaryIterator it = {0};
+  option(&it, MESSAGE_KEY_Configured, 1);
+  option(&it, MESSAGE_KEY_MotionMode, ON_LIGHT);
+  option(&it, MESSAGE_KEY_UseSeconds, 1);
+  option(&it, MESSAGE_KEY_SwapScreens, 1);
+  prv_inbox_received_handler(&it, NULL);
+  receive(0, true);
+  assert(on_light && !s_draws);
+  on_light(true);
+  int before = sends;
+  fail_begin = true;
+  requestStateFromServer();
+  assert(sends == before && s_draws == 1);
+  fail_begin = false;
+  fail_send = true;
+  requestStateFromServer();
+  assert(sends == before + 1 && sent_draws == 1 && s_draws == 1);
+  elapse(500);
+  fail_send = false;
+  requestStateFromServer();
+  // Large pet, six steps, model 7, seconds, light, plugged and charging, 77%.
+  assert(sent_word == 0x51067fcdu && sent_draws == 2 && !s_draws);
+  s_draws = UINT16_MAX;
+  elapse(500);
+  assert(s_draws == UINT16_MAX);
+  power(100, false, true);
+  requestStateFromServer();
+  assert(sent_word == 0x51067f64u && sent_draws == UINT16_MAX && !s_draws);
+  assert(sends == before + 3);
+  settings_message(true, STILL);
+  assert(!on_light && !s_step_timer);
+  power(80, false, false);
+}
+
 static void alerts(void) {
   settings_message(true, ALWAYS);
   receive(MOTION_STALE | MOTION_ATTENTION, true);
   assert(s_stale && !s_step_timer && !buzzes);
   receive(MOTION_PAUSED | MOTION_ATTENTION, true);
   assert(!s_step_timer && !buzzes);
+  quiet_time = true;
+  receive(MOTION_ATTENTION, true);
+  assert(s_showingAttentionIcon && !buzzes);
+  quiet_time = false;
+  receive(MOTION_ATTENTION, true);
+  assert(s_showingAttentionIcon && !buzzes); // no delayed buzz
+  receive(0, true);
+  assert(!s_showingAttentionIcon);
   receive(MOTION_ATTENTION, true);
   assert(s_step_timer && !s_stale && buzzes == 1);
   elapse(EXPIRE_MS);
@@ -159,12 +249,16 @@ int main(void) {
   elapse(60000);
   tick_handler(NULL, MINUTE_UNIT);
   assert(sends == 1 && s_stale);
+  assert(sent_word == 0x50007050u && !sent_draws);
   sends = 0;
   continuous();
   legacy();
   taps();
+  light();
+  telemetry();
   alerts();
   deinit();
-  puts("Playback, sync, gesture, focus, expiry and attention OK");
+  assert(!on_tap && !on_light);
+  puts("Playback, sync, battery, gestures, backlight, focus, expiry and quiet time OK");
   return 0;
 }
