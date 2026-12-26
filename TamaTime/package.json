@@ -1,5 +1,5 @@
 {
-    "author": "Stefan Bauwens",
+    "author": "Marco Baglivo",
     "dependencies": {
         "@rebble/clay": "^1.0.8"
     },
@@ -263,5 +263,5 @@
             ]
         }
     },
-    "version": "5.3.0"
+    "version": "5.4.0"
 }

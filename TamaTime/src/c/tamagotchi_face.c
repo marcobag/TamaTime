@@ -34,6 +34,8 @@ static bool s_seconds_requested;
 #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
 #define HAS_STUDIO
 #include "world_motion.h"
+#include "sleep_lcd.h"
+static uint8_t s_sleep_pose;
 static WorldMotion s_world;
 static BitmapLayer *s_background_layer;
 static GBitmap *s_bitmap_bg;
@@ -172,6 +174,53 @@ static void refresh_background(void) {
 
 static void schedule_step(void);
 
+#ifdef HAS_STUDIO
+static bool sleep_enabled(void) {
+  return s_sleep_pose && s_studio==2 && s_configured && s_focused && !s_stale &&
+    s_mode!=STILL && (s_power.charge_percent>20 || s_power.is_charging || s_power.is_plugged);
+}
+
+static bool sleep_playing(void) {
+  return sleep_enabled() && (!glancing() || s_glance_ms);
+}
+
+static void sleep_timeout(void *data);
+
+// Reuse the pose timer only if there is no seconds tick. A sleeping LCD
+// never has a playable walk, so the two cannot contend for the timer.
+static void sync_sleep_timer(void) {
+  if (!s_sleep_pose) return;
+  if (!sleep_enabled()) s_glance_ms=0;
+  unsigned ms=sleep_interval(time_units==SECOND_UNIT,glancing(),s_power.is_charging||s_power.is_plugged);
+  if (!ms || !sleep_playing()) cancel_timer(&s_step_timer);
+  else if (!s_step_timer) s_step_timer=app_timer_register(ms,sleep_timeout,NULL);
+}
+
+static void step_sleep(void) {
+  if (!sleep_playing()) return;
+  if (glancing()) s_glance_ms=s_glance_ms>1000 ? s_glance_ms-1000 : 0;
+  s_sleep_pose=3-s_sleep_pose;
+  sleep_paint(pet_lcd(),s_sleep_pose);
+  s_world.phase+=2;
+  // The server's walk-step counter intentionally excludes local sleep poses.
+}
+
+static void sleep_timeout(void *data) {
+  s_step_timer=NULL;
+  if (!sleep_playing() || time_units==SECOND_UNIT) return;
+  step_sleep();
+  sync_sleep_timer();
+  refresh_pet();
+}
+#endif
+
+static bool playable(void) {
+#ifdef HAS_STUDIO
+  if (sleep_enabled()) return true;
+#endif
+  return s_motion.count!=0;
+}
+
 static void advance(void *data) {
   s_step_timer = NULL;
   if (!s_motion.count || s_stale || !s_focused || s_mode == STILL) return;
@@ -191,6 +240,14 @@ static void advance(void *data) {
 // Each timer belongs to the current pose. No timer runs at rest.
 static void schedule_step(void) {
   cancel_timer(&s_step_timer);
+#ifdef HAS_STUDIO
+  if (s_sleep_pose && s_studio==2) {
+    memset(pet_lcd(),0,sizeof(s_screen_buffer));
+    sleep_paint(pet_lcd(),s_sleep_pose);
+    sync_sleep_timer();
+    return;
+  }
+#endif
   uint16_t hold = motion_frame(&s_motion, s_index, pet_lcd());
   if (!hold || !s_focused || s_stale || s_mode == STILL) return;
   if (glancing()) {
@@ -207,10 +264,19 @@ static void schedule_step(void) {
 }
 
 static void glance(void) {
-  if (!s_motion.count || s_stale || !s_focused || s_low || s_step_timer) return;
+  if (!playable() || s_stale || !s_focused || s_low || s_step_timer) return;
   time_t now = time(NULL);
   if (now >= s_last_gesture && now - s_last_gesture < 8) return;
   s_last_gesture = now;
+#ifdef HAS_STUDIO
+  if (s_sleep_pose) {
+    s_glance_ms=GLANCE_MS;
+    step_sleep();
+    sync_sleep_timer();
+    refresh_pet();
+    return;
+  }
+#endif
   s_glance_ms = automatic_on_battery() && s_power.charge_percent > 20 ? 12000 : GLANCE_MS;
   advance(NULL);
 }
@@ -247,9 +313,10 @@ static void light_changed(bool on) {
 #endif
 
 static void update_listening(void) {
-  bool ready = s_motion.count && !s_stale && s_focused && !s_low;
+  bool ready = playable() && !s_stale && s_focused && !s_low;
   bool tap = ready && (s_mode == ON_GESTURE || automatic_on_battery());
 #ifdef HAS_STUDIO
+  sync_sleep_timer();
   tap |= can_peek();
 #endif
   if (tap != s_listening) {
@@ -363,6 +430,10 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
   memset(s_weather, 0, sizeof(s_weather));
   s_sky_at = 0;
   accept_sky(iter);
+  uint8_t night=sleep_pose(&s_motion,s_detail);
+  bool keep_sleep=night && s_sleep_pose && profile==s_motion.profile && stage==s_motion.stage &&
+                  !s_stale && s_studio==2 && s_mode!=STILL;
+  if (!keep_sleep) s_sleep_pose=night;
   if (!s_detail[0] || (s_detail[5] & 0xE8)) cancel_timer(&s_detail_timer);
   bool alive = s_detail[0] && !(s_detail[5] & 0xE8) && !(s_motion.flags & (MOTION_STALE | MOTION_PAUSED));
   if (s_was_alive && alive && profile == s_motion.profile && stage != s_motion.stage &&
@@ -375,9 +446,17 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
 #endif
   bool same = moving && s_motion.count && profile == s_motion.profile && stage == s_motion.stage;
   int match = same && s_mode != STILL ? motion_match(&s_motion, pet_lcd()) : -1;
-  if (!same) suspend_playback();
+  if (!same) {
+#ifdef HAS_STUDIO
+    if (!keep_sleep)
+#endif
+      suspend_playback();
+  }
   s_index = match < 0 ? 0 : (uint8_t)match;
   mark_received((s_motion.flags & MOTION_ATTENTION) != 0, s_motion.flags);
+#ifdef HAS_STUDIO
+  if (keep_sleep) return;
+#endif
   schedule_step();
   if (match < 0) refresh_pet();
 }
@@ -412,6 +491,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
       s_studio = style;
       persist_write_int(STUDIO_KEY, style);
       select_layout();
+      if (s_sleep_pose) schedule_step();
     }
   }
   refresh_background();
@@ -434,6 +514,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_was_alive = false;
     s_celebrate = 0;
     s_world=(WorldMotion){0};
+    s_sleep_pose=0;
     s_sky_at = 0;
     cancel_timer(&s_detail_timer);
 #endif
@@ -532,6 +613,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
 #ifdef HAS_STUDIO
     s_detail[0] = 0;
     s_was_alive = false;
+    s_sleep_pose=0;
     cancel_timer(&s_detail_timer);
 #endif
     set_screen_to_last_state(ram->value->data);
@@ -550,6 +632,7 @@ static void refresh_clock(void) {
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
 #ifdef HAS_STUDIO
+  if (time_units==SECOND_UNIT) step_sleep();
   if (s_prefs.hourly && tick_time->tm_min==0 && s_prev_minute==59 &&
       dial_hour_signal(s_prefs,s_prev_minute,tick_time->tm_min,s_focused,quiet_time_is_active()))
     short_signal();

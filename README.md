@@ -1,14 +1,17 @@
 # Beeplet
 
+Beeplet and Beeplet Care by Marco Baglivo.
+
 A personal fork of [TamaTime by Stefan Bauwens](https://github.com/StefanBauwens/TamaTime)
 for the Beeplet server and Pebble. It uses its own UUID, leaving the original face
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.3
+## Beeplet 5.4
 
-If you already use 5.0 through 5.2, update just the **Beeplet** watchface. Keep Beeplet
-Care 5.0 installed. The watchface UUID, profile, AppMessage keys, network
+If you already use 5.0 through 5.3, update the **Beeplet** watchface in place.
+Beeplet Care 5.0 still works. Care 5.4 updates the creator name in the package.
+The watchface UUID, profile, AppMessage keys, network
 permissions and plugin contract stay the same. Existing weather and scene
 settings carry over. The default **Scena** setting is **Automatica**.
 
@@ -90,7 +93,7 @@ static illustration. The watch draws its own pixel artwork.
 | --- | --- |
 | 0 | Seasonal landscape without reported precipitation |
 | 1–3 | Clear, partly cloudy, overcast |
-| 4–5 | Sparse vertical drops, dense slanting rain |
+| 4–5 | Sparse drops, dense rain |
 | 6–8 | Light snow, heavy snow, rain and snow |
 | 9 | Thunderstorm with a small lightning bolt at the side |
 | 10 | Fog banks |
@@ -102,21 +105,27 @@ in English and Italian. Some providers only supply the standard codes. Heavy
 rain alone stays heavy rain. Missing weather never causes falling snow in
 December. Mountain tops can still be white. Bytes 1–4 remain local sunrise
 and sunset minutes, little endian. In byte 5, bits 0–2 hold the estimated
-moon phase and bits 3–4 carry the wind level (0, 1 or 2). Older packets
-have zero wind bits. No new message or sensor is needed.
+moon phase and bits 3–7 carry the wind code. Values 0–2 are the existing
+calm and speed-only levels. Codes 3–18 give two speed levels per source
+sector, starting at north and proceeding clockwise. Reserved codes mean calm.
+No new message or sensor is needed.
 
 Trees in every season use the first location's current `wind_speed.numericValue`
 from the same weather subscription. The phone converts m/s, km/h, mph or knots
 to km/h. Trees are still below 6 km/h, sway gently from 6 km/h and bend further
 from 20 km/h. These are visual thresholds. Missing, invalid, expired or disabled
 wind readings keep the trees still. A manual scene changes the sky only.
-Wind changes reach the watch on the next normal update.
+Wind changes reach the watch on the next normal update. Pebble supplies
+`wind_direction.numericValue` in degrees of origin. An easterly moves clouds
+and precipitation left and bends the trees left. North is the far horizon.
+A northerly moves clouds towards the foreground and changes the apparent
+fall speed. Snow drifts farther than rain. Gravity always points down.
+If the bearing is missing only wind strength affects the trees.
 
-Scenery advances only on existing LCD playback callbacks, using elapsed pose
-durations quantized to 250 ms. At rest the sky changes with the minute. At
-20% or less on battery, during sleep or pause and out of focus,
-there is no extra scenery motion. No scene starts a timer, lights up the watch
-or sends a frame to the phone. The existing preference packet can carry the
+Scenery advances with the displayed poses. Awake playback uses elapsed
+pose durations quantized to 250 ms. At rest the sky changes with the minute.
+Extra motion stops at 20% or less on battery, during pause or out of focus.
+The scenery has no separate timer. The existing preference packet can carry the
 same six weather bytes to apply a scene change immediately. The next normal
 minute sync refreshes the data. A scene change preserves the current pose timer.
 
@@ -129,6 +138,22 @@ On clear nights, including nights without a weather report, two stars change
 size in turn. A shooting star passes every eight seconds of playback when
 there is room beside the pet. To check for motion select **Sempre** and **Sereno** with
 an awake, moving pet, then return **Scena** to **Automatica** for live weather.
+
+### Sleep in Living World
+
+The server sends a single inverted LCD during sleep. On Time 2 and Round 2
+the watch recognizes the two lights-out Z frames only with confirmed sleep.
+It removes the solid background, keeps the original letter positions and
+alternates locally. Other LCDs and menus retain their original pixels.
+A new walk or a change of state replaces the sleep display immediately.
+No extra radio traffic, storage writes or backlight commands are involved.
+
+With clock seconds visible the Z reuses the second tick. With seconds hidden
+and **Sempre** on battery, the existing pose timer runs every two seconds.
+External power allows one second. Gesture and light modes limit the animation
+to four seconds. **Statico**, expired data, loss of focus and battery at or below
+20% while unplugged stop the animation. Local Z changes are excluded from
+the server's walk-step counter.
 
 ## Preferences on all platforms
 
@@ -214,7 +239,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.3 keeps the watchface UUID and settings key from versions 2 to 5.2. **Storico batteria**
+Beeplet 5.4 keeps the watchface UUID and settings key from versions 2 to 5.3. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -263,6 +288,8 @@ node --test test/companion.test.cjs test/plugin.test.cjs test/care.test.cjs
 PBW_PATH=TamaTime/build/TamaTime.pbw CARE_PBW_PATH=TamaCare/build/TamaCare.pbw node --test test/*.test.cjs
 cc -std=c99 -Wall -Wextra -Werror -pedantic test/landscape_test.c -o /tmp/beeplet-landscape
 /tmp/beeplet-landscape
+cc -std=c99 -Wall -Wextra -Werror -pedantic test/sleep_test.c TamaTime/src/c/motion.c -o /tmp/beeplet-sleep
+/tmp/beeplet-sleep
 cc -std=c99 -Wall -Wextra -Werror test/dial_layout_test.c -o /tmp/beeplet-layout
 /tmp/beeplet-layout
 cc -std=c99 -Wall -Wextra -Werror test/indicators_test.c -o /tmp/beeplet-indicators

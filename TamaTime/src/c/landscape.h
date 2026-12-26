@@ -7,6 +7,19 @@ enum { LW_LOCAL, LW_CLEAR, LW_PARTIAL, LW_CLOUD, LW_DRIZZLE, LW_RAIN,
        LW_FLURRY, LW_SNOW, LW_SLEET, LW_STORM, LW_FOG };
 enum { LW_WINTER, LW_SPRING, LW_SUMMER, LW_FALL };
 
+// Wind bearings describe the source. Positive x travels right. North
+// comes from the horizon towards the foreground on a north-up landscape.
+typedef struct { int strength, x, depth; bool directed; } LWFlow;
+static LWFlow lw_wind(uint8_t packed,bool valid) {
+  int code=packed>>3;
+  if (!valid || code>18) return (LWFlow){0};
+  if (code<3) return (LWFlow){.strength=code};
+  static const int8_t x[]={0,-1,-2,-1,0,1,2,1};
+  static const int8_t depth[]={2,1,0,-1,-2,-1,0,1};
+  int from=(code-3)/2;
+  return (LWFlow){1+((code-3)&1),x[from],depth[from],true};
+}
+
 static int lw_wave(unsigned n) {
   int p = n & 31;
   return (p < 16 ? p : 31-p)-7;
@@ -26,20 +39,52 @@ static QuietValley lw_edges(bool lcd[16][32], int cx, int half, int h) {
   return (QuietValley){cx+(lo-16)*scale-4,cx+(hi-15)*scale+4};
 }
 
-static void lw_cloud(GContext *ctx, int x, int y, int w, GColor top, GColor shade) {
-  block(ctx,x,y,w,5,shade);
-  block(ctx,x+3,y-3,w-7,5,top);
-  block(ctx,x+8,y-7,w-18,5,top);
-  block(ctx,x+12,y-10,9,4,top);
+// Wrap at the sides without ever drawing into the clock or off the panel.
+static void lw_cloud_row(GContext *ctx,int left,int width,int offset,int y,int w,int h,GColor c) {
+  if(offset>=width) offset-=width;
+  int span=width-offset;
+  if(w>span) {
+    block(ctx,left,y,w-span,h,c);
+    w=span;
+  }
+  block(ctx,left+offset,y,w,h,c);
 }
 
-static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snowy,int sway) {
+static void lw_cloud(GContext *ctx,int left,int width,int offset,int y,int w,
+                     GColor top,GColor shade,LWFlow flow,unsigned phase) {
+  if(!flow.directed) offset+=lw_wave(phase/2);
+  else if(flow.x) {
+    // One wrap has no backwards leg. Diagonal winds carry the cloud
+    // towards or away from the viewer along the same path.
+    int step=(int)phase*flow.x*flow.strength;
+    offset+=((unsigned)step&255)*width/256;
+    if(offset>=width) offset-=width;
+    y+=flow.depth*(flow.x>0?1:-1)*(offset-width/2)/30;
+  } else {
+    // Across the horizon, separate near and distant lanes. A cloud
+    // narrows as it reaches the edge and re-enters on its next pass.
+    unsigned t=(phase*flow.strength+(unsigned)offset)&63;
+    if(flow.depth<0) t=63-t;
+    int edge=t<32?(int)t:63-(int)t;
+    if(edge<2) return;
+    int span=20+(w-20)*(edge<12?edge:12)/12;
+    offset+=(w-span)/2;
+    w=span;
+    y+=((int)t-31)/6;
+  }
+  lw_cloud_row(ctx,left,width,offset,y,w,5,shade);
+  lw_cloud_row(ctx,left,width,offset+3,y-3,w-7,5,top);
+  lw_cloud_row(ctx,left,width,offset+8,y-7,w-18,5,top);
+  lw_cloud_row(ctx,left,width,offset+12,y-10,9,4,top);
+}
+
+static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snowy,int sway,int bend) {
   GColor bark=night ? GColorBlack : GColorFromHEX(0x550055);
   block(ctx,x-2,base-22,5,23,bark);
   if (season==LW_WINTER) {
     // The trunk stays rooted. The flexible top follows the wind first.
     for (int i=0;i<4;i++) {
-      int r=3+3*i,y=base-34+i*6;
+      int r=3+3*i,y=base-34+i*6+bend*(3-i)/3;
       int left=x-r+sway*(3-i)/3;
       block(ctx,left,y,2*r+1,7,night?GColorBlack:GColorFromHEX(0x005555));
       block(ctx,left,y,r+3,3,snowy?GColorWhite:night?GColorFromHEX(0x0055AA):GColorFromHEX(0x55AAAA));
@@ -54,16 +99,16 @@ static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snow
   block(ctx,x-7,base-16,16,6,deep);
   block(ctx,x-13,base-24,27,11,deep);
   block(ctx,x-12,base-25,24,9,mid);
-  block(ctx,x-8+sway,base-30,18,8,mid);
-  block(ctx,x-5+sway,base-33,11,8,bright);
-  block(ctx,x-10+sway,base-27,9,7,bright);
+  block(ctx,x-8+sway,base-30+bend,18,8,mid);
+  block(ctx,x-5+sway,base-33+bend,11,8,bright);
+  block(ctx,x-10+sway,base-27+bend,9,7,bright);
   block(ctx,x+4,base-22,5,4,bright);
   if (spring) {
-    glint(ctx,x-6+sway,base-23,night?GColorFromHEX(0xFFAAAA):GColorWhite);
+    glint(ctx,x-6+sway,base-23+bend,night?GColorFromHEX(0xFFAAAA):GColorWhite);
     block(ctx,x+3,base-28,3,3,GColorWhite);
   }
   if(snowy) {
-    block(ctx,x-6+sway,base-34,14,4,GColorWhite);
+    block(ctx,x-6+sway,base-34+bend,14,4,GColorWhite);
     block(ctx,x-13,base-27,8,4,GColorWhite);
   }
 }
@@ -144,10 +189,7 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
   if(h<58) return night;
   QuietValley quiet=lw_edges(lcd,cx,half,h);
   unsigned frame=(phase+(unsigned)m*3u)&255;
-  // Older phones only supplied the moon phase. Reserved values mean calm.
-  // Use the playback phase alone so the minute tick cannot move a tree.
-  unsigned wind=valid && !sleeping && weather[5]<24 ? weather[5]>>3 : 0;
-  int drift=lw_wave(frame/2);
+  LWFlow flow=lw_wind(weather[5],valid);
   GColor pale=night?GColorFromHEX(0xAAAAFF):GColorWhite;
   GColor mist=night?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAFFFF);
   if(night && !fog && !storm) {
@@ -178,13 +220,14 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
     GColor shade=storm?GColorFromHEX(0x550055):heavy?GColorFromHEX(0x555555):
       night?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAFFFF);
     if(night) light=storm?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAAAFF);
-    lw_cloud(ctx,x+12+drift,top+15,heavy?52:38,light,shade);
-    lw_cloud(ctx,x+w-49+drift,top+21,37,light,shade);
-    if(code>=LW_CLOUD) lw_cloud(ctx,cx-37+drift,top+12,45,light,shade);
-    if(heavy) lw_cloud(ctx,x+w-81+drift,top+12,48,light,shade);
+    unsigned travel=flow.directed ? phase : frame;
+    lw_cloud(ctx,x+3,w-6,9,top+15,heavy?52:38,light,shade,flow,travel);
+    lw_cloud(ctx,x+3,w-6,w-52,top+21,37,light,shade,flow,travel);
+    if(code>=LW_CLOUD) lw_cloud(ctx,x+3,w-6,half-40,top+(flow.directed?15:12),45,light,shade,flow,travel);
+    if(heavy) lw_cloud(ctx,x+3,w-6,w-84,top+(flow.directed?15:12),48,light,shade,flow,travel);
   } else if(!night && !fog) {
     // Two small birds bank in opposite phases near the quieter horizon.
-    int px=(m<(rise+set)/2 ? x+w-43 : x+30)+drift;
+    int px=(m<(rise+set)/2 ? x+w-43 : x+30)+lw_wave(frame/2);
     for(int i=0;i<2;i++) {
       int bx=px+14*i,by=top+19-i*6,dy=((frame/2+i)&1)?-2:1;
       if(bx-5<quiet.right && bx+6>quiet.left) continue;
@@ -217,9 +260,15 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
   block(ctx,x+7,base-3,w-14,3,turf);
   for(int side=-1;side<=1;side+=2) {
     int tx=cx+side*(half-19);
-    int gust=wind ? lw_wave(phase+(side>0?4:0)) : 0;
-    int sway=wind==2 ? gust*(winter?3:2)/7 : gust/5;
-    lw_tree(ctx,tx,base-9,season,night,snow,sway);
+    int gust=flow.strength ? lw_wave(phase+(side>0?4:0)) : 0;
+    int sway=flow.strength==2 ? gust*(winter?3:2)/7 : gust/5;
+    int bend=0;
+    if(flow.directed) {
+      int lean=flow.strength==2 ? 1+(gust+7)/5 : (gust+7)/7;
+      sway=flow.x*lean/2;
+      bend=flow.depth*lean/3;
+    }
+    lw_tree(ctx,tx,base-9,season,night,snow,sway,bend);
     if(!winter && !snow && !fog) {
       for(int i=0;i<3;i++) {
         int px=tx-side*(12+10*i);
@@ -254,18 +303,31 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
     for(int i=0;i<2*n;i++) {
       int lane=i/2,side=i&1;
       bool flake=snow && (code!=LW_SLEET || (i&2));
-      int drift=flake?lw_wave(frame+i*5)/2:0;
-      int dx=9+lanes[(lane+3*side)%12]*span/32+drift;
+      int speed=flake?2:heavy?7:4;
+      if(flow.depth) speed+=flow.depth*flow.strength/4;
+      int fall=(rows[lane]*range/32+side*13+(int)frame*speed)%range;
+      int dx=9+lanes[(lane+3*side)%12]*span/32;
       int px=side?x+w-dx-3:x+dx;
-      if(px+5>quiet.left && px-4<quiet.right) continue;
-      int y=top+20+(rows[lane]*range/32+side*13+(int)frame*(flake?2:heavy?7:4))%range;
+      // Gravity always points down. Project the crosswind at the actual
+      // height of each drop, with a larger drift for the slower flakes.
+      int cross=flow.x*flow.strength;
+      px+=cross*(fall-range/2)/(flake?10:14);
+      if(flake) px+=lw_wave(frame+i*5)/(cross?6:2);
+      if(px<x+4 || px+5>x+w || (px+5>quiet.left && px-4<quiet.right)) continue;
+      int y=top+20+fall;
       if(storm && px<x+27 && y<top+47) continue;
       if (flake) {
         if(heavy && i%5==0) glint(ctx,px,y,pale);
         else block(ctx,px,y,3,3,pale);
       } else {
-        block(ctx,px,y,2,heavy?5:4,pale);
-        if(heavy) block(ctx,px-2,y+4,2,5,pale);
+        int slant=cross>0?1:cross<0?-1:0;
+        if(heavy) {
+          block(ctx,px,y,2,5,pale);
+          block(ctx,px+slant*flow.strength,y+4,2,5,pale);
+        } else if(slant) {
+          block(ctx,px,y,2,2,pale);
+          block(ctx,px+slant,y+2,2,2,pale);
+        } else block(ctx,px,y,2,4,pale);
       }
     }
     if(storm) {

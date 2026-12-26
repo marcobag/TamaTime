@@ -100,6 +100,19 @@ function windLevel(prop) {
   return kmh >= 20 ? 2 : kmh >= 6 ? 1 : 0;
 }
 
+// Pebble reports the direction the wind comes from. Codes 0–2 retain
+// the speed-only format. Codes 3–18 pair two speeds per sector, N to NW.
+function windCode(p) {
+  var level = windLevel(p.wind_speed);
+  var bearing = p.wind_direction && p.wind_direction.numericValue;
+  if (!level || !bearing || !Number.isFinite(bearing.value) ||
+      bearing.value < 0 || bearing.value > 360) return level;
+  var unit = bearing.unit;
+  if (unit != null && (typeof unit !== 'string' || !/^(?:°|deg|degrees?)?$/i.test(unit.trim()))) return level;
+  var sector = Math.round(bearing.value / 45) % 8;
+  return 3 + 2 * sector + (level - 1);
+}
+
 // Weather stays on the phone and watch. Reuse the first Pebble weather
 // location. No GPS polling, web keys, independent timers or radio updates.
 function subscribeSky() {
@@ -116,7 +129,7 @@ function subscribeSky() {
   try {
     skySource = Pebble.subscribeToSource({
       category: 'weather', item: 'location', limit: 1,
-      properties: ['condition_code','condition','sunrise','sunset','wind_speed'],
+      properties: ['condition_code','condition','sunrise','sunset','wind_speed','wind_direction'],
       onData: function (event) {
         if (version !== skyVersion) return;
         sky = null;
@@ -133,7 +146,7 @@ function subscribeSky() {
         var now = Date.now(), expires = now + 2 * 3600000;
         if (Number.isFinite(event.validUntilMs) && event.validUntilMs > 0) expires = Math.min(expires, event.validUntilMs);
         sky = { at: now, until: expires, code: conditionCode(p), rise: rise, set: set,
-                wind: windLevel(p.wind_speed) };
+                wind: windCode(p) };
       },
       onError: function () { if (version === skyVersion) sky = null; }
     });
@@ -153,7 +166,7 @@ function moonPhase() {
 
 function weatherBytes() {
   var data = currentSky();
-  // Bits 0–2 are the moon phase, bits 3–4 carry wind in the same six bytes.
+  // Bits 0–2 are the moon phase, bits 3–7 carry wind in the same six bytes.
   return [options.Scene || data.code, data.rise & 255, data.rise >> 8, data.set & 255, data.set >> 8,
           moonPhase() | (data.wind << 3)];
 }

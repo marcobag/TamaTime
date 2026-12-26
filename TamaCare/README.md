@@ -1,4 +1,7 @@
-# Beeplet Care 5.0
+# Beeplet Care 5.4
+
+By Marco Baglivo. This update changes the package attribution. The 5.0
+connection, actions and permissions stay the same.
 
 Quick care for Pebble Time 2, Round 2 and 2 Duo. Beeplet Care is an optional
 watchapp. The plugin bundled with the Beeplet 5 watchface handles its server

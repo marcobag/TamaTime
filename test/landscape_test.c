@@ -95,11 +95,57 @@ static void trees_in_wind(Panel p) {
     // A manually selected storm does not imply wind. An old phone's
     // moon-only value must be equivalent to an unrecognized wind code.
     draw(p,month,720,LW_STORM,0,false,true,360,1080,&calm);
-    draw_weather(p,month,720,LW_STORM,0,false,true,360,1080,28,&actual);
+    draw_weather(p,month,720,LW_STORM,0,false,true,360,1080,4|(19<<3),&actual);
     assert(!memcmp(&calm,&actual,sizeof(calm)));
     draw_weather(p,month,720,LW_STORM,0,false,true,360,1080,20,&strong);
     assert(memcmp(&calm,&strong,sizeof(calm)));
   }
+}
+
+static void wind_codes(void) {
+  // Bearings describe the source, so an easterly blows towards the left.
+  static const int x[]={0,-1,-2,-1,0,1,2,1};
+  static const int depth[]={2,1,0,-1,-2,-1,0,1};
+  for (int packed=0;packed<=255;packed++) {
+    int code=packed>>3;
+    LWFlow expired=lw_wind(packed,false), flow=lw_wind(packed,true);
+    assert(!expired.strength && !expired.directed && !expired.x && !expired.depth);
+    if (code<3 || code>18) {
+      assert(!flow.directed && !flow.x && !flow.depth);
+      assert(flow.strength==(code<3 ? code : 0));
+    } else {
+      int sector=(code-3)/2;
+      assert(flow.directed && flow.strength==1+(code-3)%2);
+      assert(flow.x==x[sector] && flow.depth==depth[sector]);
+    }
+  }
+}
+
+static void wind_pixels(Panel p) {
+  // Compare whole bands over a cycle. A change to the trees alone cannot
+  // satisfy the cloud or precipitation checks, even on the smallest panel.
+  static Image east, west;
+  for (int code=LW_CLEAR;code<=LW_STORM;code++) {
+    int top=code==LW_CLEAR ? p.h-44 : code<=LW_CLOUD ? 0 : 28;
+    int bottom=code==LW_CLEAR ? p.h-9 : code<=LW_CLOUD ? 20 : p.h-44;
+    bool different=false;
+    for (unsigned phase=0;phase<32;phase+=2) {
+      draw_weather(p,1,720,code,phase,false,true,360,1080,4|(8<<3),&east);
+      draw_weather(p,1,720,code,phase,false,true,360,1080,4|(16<<3),&west);
+      if (memcmp(east.pixel[top],west.pixel[top],(bottom-top)*sizeof(east.pixel[0])))
+        different=true;
+    }
+    assert(different);
+  }
+}
+
+static void wind_clipping(Panel p, unsigned stride) {
+  // The host fill primitive checks each rectangle even without a framebuffer.
+  for (int wind=3;wind<=18;wind++)
+    for (int code=LW_PARTIAL;code<=LW_STORM;code++)
+      for (unsigned phase=0;phase<256;phase+=stride)
+        draw_weather(p,1+3*(phase%4),(int)(phase*47%1440),code,phase,false,true,
+                     360,1080,(wind<<3)|(phase&7),NULL);
 }
 
 static void daytime(Panel p, int month, uint8_t code, unsigned phase, Image *image) {
@@ -238,6 +284,7 @@ static void motion_limits(void) {
 
 int main(void) {
   motion_limits();
+  wind_codes();
   for (int y=3; y<14; ++y) for (int x=9; x<23; ++x)
     lcd[y][x]=x==9 || x==22 || y==3 || y==13 || (y==7 && (x==12 || x==19));
   bool original[16][32];
@@ -245,6 +292,8 @@ int main(void) {
   for (unsigned i=0; i<sizeof(screens)/sizeof(*screens); ++i) {
     distinct(screens[i]);
     trees_in_wind(screens[i]);
+    wind_pixels(screens[i]);
+    wind_clipping(screens[i],1);
     winter_evening(screens[i]);
     shooting_star(screens[i]);
     check_daylight(screens[i]);
@@ -260,6 +309,7 @@ int main(void) {
     // Alternate edge-to-edge LCD, blank LCD and a character against one side.
     memset(lcd,h%3==0,sizeof(lcd));
     if (h%3==1) for (int y=0; y<16; ++y) lcd[y][h%2?0:31]=true;
+    wind_clipping(p,17);
     for (int code=0; code<=10; ++code)
       for (unsigned phase=0; phase<256; phase+=17)
         draw(p,1+3*(phase%4),(int)(phase*43%1440),code,phase,false,true,360,1080,NULL);

@@ -395,7 +395,7 @@ test('Living World keeps six weather bytes and only shows explicitly reported fo
     const sub = p.subscriptions[0].config;
     assert.equal(sub.category,'weather');
     assert.equal(sub.limit,1);
-    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset','wind_speed']);
+    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset','wind_direction','wind_speed']);
     for (const [i,[code,text,expected]] of cases.entries()) {
       p.request();
       const before = p.sent.length;
@@ -422,7 +422,7 @@ test('Living World keeps six weather bytes and only shows explicitly reported fo
   }
 });
 
-test('only current wind at the first location changes the two bits above the moon phase',()=>{
+test('only current wind at the first location changes the bits above the moon phase',()=>{
   const cases=[
     ['km/h',5.99,0],['km/h',6,1],['km/h',19.99,1],['km/h',20,2],['km/h',0,0],
     ['m/s',1.6,0],['m/s',1.7,1],['m/s',5.5,1],['m/s',5.6,2],
@@ -447,6 +447,42 @@ test('only current wind at the first location changes the two bits above the moo
       assert.ok(Number.isInteger(moon) && moon>=0 && moon<=7);
       assert.deepEqual(p.sent.at(-1),{MotionData:image,WeatherData:[1,255,255,255,255,moon|(level<<3)]},
         model+' '+value+' '+unit);
+      p.ack();
+    }
+    assert.equal(p.subscriptions.length,1);
+    assert.equal(p.timers.length,0);
+  }
+});
+
+test('wind bearing packs eight sectors of origin and two speeds without extra traffic',()=>{
+  const cases=[
+    // At each sector centre, lighter wind uses the odd code and stronger wind the even one.
+    ...[0,45,90,135,180,225,270,315].flatMap((degrees,i)=>[
+      [6,degrees,undefined,3+2*i], [20,degrees,'°',4+2*i]
+    ]),
+    [6,22.499,'deg',3],[6,22.5,'degrees',5],[20,337.499,'Degree',18],
+    [20,337.5,'DEG',4],[6,360,'°',3],[6,0,'',3],
+    [5.99,90,'°',0],[0,270,undefined,0],[undefined,180,'deg',0],
+    [6,-1,'°',1],[20,361,'°',2],[20,NaN,'°',2],[20,Infinity,'°',2],
+    [6,null,'°',1],[6,'90','°',1],[20,1,'radians',2],[6,90,['deg'],1],
+    [20,undefined,undefined,2]
+  ];
+  for (const model of ['emery','gabbro']) {
+    const p=phone({...valid,Style:2,Weather:true},false,model);
+    p.ack();
+    const sub=p.subscriptions[0].config;
+    for (const [i,[speed,bearing,unit,code]] of cases.entries()) {
+      if(i) p.request();
+      const properties={};
+      if(speed!==undefined) properties.wind_speed={numericValue:{value:speed,unit:'km/h'}};
+      if(bearing!==undefined) properties.wind_direction={numericValue:{value:bearing,unit}};
+      sub.onData({instances:[{properties},{properties:{wind_direction:{numericValue:{value:90}}}}]});
+      assert.equal(p.requests.length,i+1);
+      assert.equal(p.sent.length,i+1);
+      p.requests[i].respond({motion:image});
+      const moon=p.config({type:'load'}).MoonPhase;
+      assert.deepEqual(p.sent.at(-1),{MotionData:image,WeatherData:[0,255,255,255,255,moon|(code<<3)]},
+        model+' '+speed+' km/h from '+bearing+' '+unit);
       p.ack();
     }
     assert.equal(p.subscriptions.length,1);
@@ -502,13 +538,14 @@ test('forced scenes preserve solar times, clear stale readings and reject disabl
   const event={instances:[{properties:{
     condition_code:{shortText:{text:'heavy_rain'}},
     wind_speed:{numericValue:{value:8,unit:'m/s'}},
+    wind_direction:{numericValue:{value:270,unit:'°'}},
     sunrise:{timestamp:{value:20400}}, sunset:{timestamp:{value:68400}}
   }}],validUntilMs:159999};
   sub.onData(event);
   const view=p.config({type:'load'});
   assert.deepEqual([view.WeatherCode,view.DetectedWeather,view.Sunrise,view.Sunset],[10,5,rise,set]);
   p.requests[0].respond({motion:image});
-  const windy=view.MoonPhase|(2<<3);
+  const windy=view.MoonPhase|(16<<3);
   assert.deepEqual(p.sent.at(-1).WeatherData,[10,...times,windy]);
   p.ack();
   p.config({type:'look',Scene:0});

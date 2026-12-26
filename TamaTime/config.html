@@ -167,7 +167,7 @@
     </label>
     <p id="movement"></p>
     <label class="row" id="climate">
-      <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Gli alberi oscillano con vento da 6 km/h, più intensamente da 20 km/h. Senza dati restano fermi.</small></span>
+      <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Da 6 km/h alberi, nuvole, pioggia e neve seguono il vento. Da 20 km/h l’effetto aumenta. Senza dati gli alberi restano fermi.</small></span>
       <input type="checkbox" role="switch" id="Weather">
     </label>
     <label class="row" id="sceneRow" hidden>Scena
@@ -509,8 +509,13 @@ function preview(look) {
   }
   function pet(y,s,ink,outline) {
     if (!lcd) return text(savedID ? 'IN ATTESA' : 'APRI PEBBLE',cx,y,ink,14);
+    // The preview is static. Match the watch's two exact lights-out
+    // frames without inverting unrelated menus or the stored LCD.
+    const z=lcd[2]===255 ? [0,0,120,8,16,32,64,120] : [14,2,4,8,62,128,0,0];
+    const inverse=world && stats && stats.asleep && lcd.length===64 &&
+      lcd.every((byte,i)=>byte===(255^(i<32 && i%4===2 ? z[i>>2] : 0)));
     for(let pad=outline?1:0; pad>=0; pad--) {
-      for (let i=0;i<512;i++) if (lcd[i>>3] & (128 >> (i&7))) {
+      for (let i=0;i<512;i++) if ((lcd[i>>3]^(inverse?255:0)) & (128 >> (i&7))) {
         rect(cx+((i%32)-16)*s-pad,y+((i>>5)-8)*s-pad,s+2*pad,s+2*pad,pad?outline:ink);
       }
     }
