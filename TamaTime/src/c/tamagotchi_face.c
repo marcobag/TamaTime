@@ -1,45 +1,225 @@
-#define bitRead(value, bit) (((value) >> (bit)) & 0x01)
-
-#define VRAM_SIZE (64 + 13)
-#define BYTES_PER_LINE 32
-#define BITS_PER_BYTE 8
+#include <pebble.h>
+#include "motion.h"
 
 #define MEM_BUFFER_SIZE 464
 #define LCD_WIDTH 32
 #define LCD_HEIGHT 16
-
-#include <pebble.h>
-#include <ctype.h>
-
-const int USE_SECONDS_KEY = 32;
-const int TIME_ON_BIG_SCREEN_KEY = 33;
-const int API_URL_KEY = 34;
-
-static void requestStateFromServer();
-static void update_time(bool (*screen)[LCD_WIDTH]);
-static void tick_handler(struct tm *tick_time, TimeUnits units_changed);
-
-static bool is_empty_or_whitespace(const char *str)
-{
-    if (str == NULL) return true;
-
-    while (*str) {
-        if (!isspace((unsigned char)*str)) {
-            return false; // found a non-space character
-        }
-        str++;
-    }
-    return true;
-}
+#define VRAM_SIZE 77
+#define BYTES_PER_LINE 32
+#define BITS_PER_BYTE 8
+enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY };
+enum { ON_GESTURE, ALWAYS, STILL };
+enum { GLANCE_MS = 4000, EXPIRE_MS = 125000 };
 
 static Window *s_main_window;
 static BitmapLayer *s_background_layer;
-static Layer *s_screen_layer; 
-static Layer *s_small_screen_layer;
-static Layer *s_icons_layer;
-static TextLayer *s_text_layer; // unused?
-//static GFont s_lcd_font;
-static TimeUnits time_units; // use seconds or not
+static Layer *s_screen_layer, *s_small_screen_layer, *s_icons_layer;
+static GBitmap *s_bitmap_bg, *s_bitmap_icon8;
+static TimeUnits time_units;
+static bool s_showingAttentionIcon, s_configured, s_swap;
+static bool s_time_on_big_screen = true;
+static bool s_screen_buffer[LCD_HEIGHT][LCD_WIDTH], s_small_screen_buffer[LCD_HEIGHT][LCD_WIDTH];
+static Motion s_motion;
+static AppTimer *s_step_timer, *s_expiry;
+static uint8_t s_mode, s_index;
+static uint16_t s_glance_ms;
+static bool s_stale, s_low, s_listening;
+static bool s_focused = true;
+static time_t s_last_gesture;
+static int s_prev_minute = -1;
+
+static void requestStateFromServer(void);
+static void update_time(bool (*screen)[LCD_WIDTH]);
+static void tick_handler(struct tm *tick_time, TimeUnits units_changed);
+
+static bool (*pet_lcd(void))[LCD_WIDTH] {
+  return s_time_on_big_screen ? s_small_screen_buffer : s_screen_buffer;
+}
+
+static void refresh_pet(void) {
+  layer_mark_dirty(s_time_on_big_screen ? s_small_screen_layer : s_screen_layer);
+}
+
+static void refresh_clock(void) {
+  update_time(s_time_on_big_screen ? s_screen_buffer : s_small_screen_buffer);
+}
+
+static void cancel_timer(AppTimer **timer) {
+  if (*timer) app_timer_cancel(*timer);
+  *timer = NULL;
+}
+
+static void refresh_background(void) {
+#if defined(PBL_COLOR)
+  uint32_t resource = s_configured ? RESOURCE_ID_BG_IMAGE_SCREEN : RESOURCE_ID_BG_IMAGE;
+#else
+  uint32_t resource = s_configured ? RESOURCE_ID_BG_IMAGE_BW_SCREEN : RESOURCE_ID_BG_IMAGE_BW;
+#endif
+  bitmap_layer_set_bitmap(s_background_layer, NULL);
+  if (s_bitmap_bg) gbitmap_destroy(s_bitmap_bg);
+  s_bitmap_bg = gbitmap_create_with_resource(resource);
+  bitmap_layer_set_bitmap(s_background_layer, s_bitmap_bg);
+}
+
+static void schedule_step(void);
+
+static void advance(void *data) {
+  s_step_timer = NULL;
+  if (!s_motion.count || s_stale || !s_focused || s_mode == STILL) return;
+  if (s_mode == ON_GESTURE && (!s_glance_ms || s_low)) return;
+  if (++s_index >= s_motion.count) s_index = 0;
+  schedule_step();
+  refresh_pet();
+}
+
+// Each timer belongs to the current pose. No timer runs at rest.
+static void schedule_step(void) {
+  cancel_timer(&s_step_timer);
+  uint16_t hold = motion_frame(&s_motion, s_index, pet_lcd());
+  if (!hold || !s_focused || s_stale || s_mode == STILL) return;
+  if (s_mode == ON_GESTURE) {
+    if (s_low || s_glance_ms <= hold) {
+      s_glance_ms = 0;
+      return;
+    }
+    s_glance_ms -= hold;
+  }
+  s_step_timer = app_timer_register(hold, advance, NULL);
+}
+
+static void gesture(AccelAxisType axis, int32_t direction) {
+  if (s_mode != ON_GESTURE || !s_motion.count || s_stale || !s_focused ||
+      s_low || s_step_timer) return;
+  time_t now = time(NULL);
+  if (now >= s_last_gesture && now - s_last_gesture < 8) return;
+  s_last_gesture = now;
+  s_glance_ms = GLANCE_MS;
+  advance(NULL);
+}
+
+static void update_listening(void) {
+  bool listen = s_mode == ON_GESTURE && s_motion.count && !s_stale && s_focused && !s_low;
+  if (listen == s_listening) return;
+  if (listen) accel_tap_service_subscribe(gesture);
+  else accel_tap_service_unsubscribe();
+  s_listening = listen;
+}
+
+static void suspend_playback(void) {
+  cancel_timer(&s_step_timer);
+  s_glance_ms = 0;
+}
+
+static void focus_changed(bool focused) {
+  s_focused = focused;
+  if (!focused) suspend_playback();
+  else if (s_mode == ALWAYS && s_motion.count && !s_stale) schedule_step();
+  update_listening();
+}
+
+static void battery_changed(BatteryChargeState battery) {
+  s_low = !battery.is_charging && battery.charge_percent <= 10;
+  if (s_low && s_mode == ON_GESTURE) suspend_playback();
+  update_listening();
+}
+
+static void expire(void *data) {
+  s_expiry = NULL;
+  s_stale = true;
+  suspend_playback();
+  update_listening();
+  layer_mark_dirty(s_icons_layer);
+}
+
+static void mark_received(bool attention, uint8_t flags) {
+  cancel_timer(&s_expiry);
+  s_stale = (flags & MOTION_STALE) != 0;
+  if (!s_stale) {
+    s_expiry = app_timer_register(EXPIRE_MS, expire, NULL);
+    if (!s_expiry) s_stale = true;
+  }
+  if (!s_stale && !(flags & MOTION_PAUSED) && attention != s_showingAttentionIcon) {
+    s_showingAttentionIcon = attention;
+    persist_write_bool(ALERT_KEY, attention);
+    if (attention) {
+      // A vibration can trigger older firmware's tap detector.
+      s_last_gesture = time(NULL);
+      vibes_long_pulse();
+    }
+  }
+  layer_mark_dirty(s_icons_layer);
+  update_listening();
+}
+
+static void accept_motion(const uint8_t *bytes, uint16_t len) {
+  bool moving = s_motion.count && !s_stale;
+  uint8_t profile = s_motion.profile, stage = s_motion.stage;
+  if (!motion_parse(&s_motion, bytes, len)) return;
+  bool same = moving && s_motion.count && profile == s_motion.profile && stage == s_motion.stage;
+  int match = same && s_mode != STILL ? motion_match(&s_motion, pet_lcd()) : -1;
+  if (!same) suspend_playback();
+  s_index = match < 0 ? 0 : (uint8_t)match;
+  mark_received((s_motion.flags & MOTION_ATTENTION) != 0, s_motion.flags);
+  schedule_step();
+  if (match < 0) refresh_pet();
+}
+
+static void save_flag(int key, bool value) {
+  if (!persist_exists(key) || persist_read_bool(key) != value) persist_write_bool(key, value);
+}
+
+static void configure(DictionaryIterator *iter, bool configured) {
+  Tuple *seconds = dict_find(iter, MESSAGE_KEY_UseSeconds);
+  Tuple *swap = dict_find(iter, MESSAGE_KEY_SwapScreens);
+  Tuple *mode = dict_find(iter, MESSAGE_KEY_MotionMode);
+  if (seconds && seconds->length) {
+    bool enabled = seconds->value->uint8 != 0;
+    save_flag(USE_SECONDS_KEY, enabled);
+    if (time_units != (enabled ? SECOND_UNIT : MINUTE_UNIT)) {
+      time_units = enabled ? SECOND_UNIT : MINUTE_UNIT;
+      tick_timer_service_unsubscribe();
+      tick_timer_service_subscribe(time_units, tick_handler);
+    }
+  }
+  if (swap && swap->length) {
+    s_swap = swap->value->uint8 != 0;
+    save_flag(TIME_ON_BIG_SCREEN_KEY, !s_swap);
+  }
+  if (mode && mode->length && mode->value->uint8 <= STILL && s_mode != mode->value->uint8) {
+    s_mode = mode->value->uint8;
+    persist_write_int(MOTION_MODE_KEY, s_mode);
+    suspend_playback();
+  }
+  if (!configured) {
+    suspend_playback();
+    cancel_timer(&s_expiry);
+    s_motion.count = 0;
+    s_showingAttentionIcon = s_stale = false;
+    s_last_gesture = 0;
+    if (persist_exists(ALERT_KEY)) persist_delete(ALERT_KEY);
+    memset(pet_lcd(), 0, sizeof(s_screen_buffer));
+  }
+  if (s_configured != configured) {
+    s_configured = configured;
+    save_flag(CONFIGURED_KEY, s_configured);
+    refresh_background();
+    s_stale = configured;
+  }
+  bool big = !configured || !s_swap;
+  if (big != s_time_on_big_screen) {
+    bool (*old)[LCD_WIDTH] = pet_lcd();
+    s_time_on_big_screen = big;
+    memcpy(pet_lcd(), old, sizeof(s_screen_buffer));
+  }
+  if (s_motion.count) {
+    if (s_mode == STILL) s_index = 0;
+    schedule_step();
+  }
+  update_listening();
+  refresh_clock();
+  refresh_pet();
+  layer_mark_dirty(s_icons_layer);
+}
 
 // Pixel Font
 const uint8_t big_0[] = {
@@ -166,7 +346,7 @@ const uint8_t small_2[] = {
   0b111,
 };
 
-const uint8_t small_3[] = { 
+const uint8_t small_3[] = {
   0b111,
   0b001,
   0b111,
@@ -267,32 +447,6 @@ const uint8_t pm[] = {
   0b101011,
   0b101011,
 };
-
-// Bitmaps
-static GBitmap *s_bitmap_bg;
-static GBitmap *s_bitmap_icon8;
-
-uint8_t memory[MEM_BUFFER_SIZE];
-static bool s_showingAttentionIcon = false;
-static bool s_js_ready;
-static bool s_time_on_big_screen = true; 
-
-static bool s_screen_buffer[LCD_HEIGHT][LCD_WIDTH] = {{0}};
-static bool s_small_screen_buffer[LCD_HEIGHT][LCD_WIDTH] = {{0}};
-
-static int s_prev_minute = -1;
-
-static void Quit()
-{
-  window_stack_pop_all(false);
-}
-
-static void Message(const char * text) // Write message to screen
-{
-    layer_set_hidden((Layer *)s_screen_layer, true); // hide screen layer so we can read text
-    text_layer_set_text(s_text_layer, text);
-}
-
 static void SetPixel(bool (*screen)[LCD_WIDTH], uint8_t x, uint8_t y, bool value)
 {
   screen[y][x] = value;
@@ -310,7 +464,7 @@ static void ClearScreen(bool big_screen)
   }
 }
 
-void set_screen_to_last_state(uint8_t *fullRam) { // gets screen data from memory and sets it to the screen
+static void set_screen_to_last_state(const uint8_t *fullRam) { // gets screen data from memory and sets it to the screen
     uint8_t vram[VRAM_SIZE];
 
     memcpy(vram, fullRam + 320, VRAM_SIZE);
@@ -349,7 +503,7 @@ void set_screen_to_last_state(uint8_t *fullRam) { // gets screen data from memor
         int baseY = (i / BYTES_PER_LINE) * BITS_PER_BYTE;
 
         for (int bitIndex = 0; bitIndex < BITS_PER_BYTE; bitIndex++) {
-          int bit = (byte >> bitIndex) & 1;  
+          int bit = (byte >> bitIndex) & 1;
           int y = baseY + bitIndex;
 
           SetPixel(s_time_on_big_screen ? s_small_screen_buffer : s_screen_buffer, x, y, bit);
@@ -361,17 +515,6 @@ void set_screen_to_last_state(uint8_t *fullRam) { // gets screen data from memor
     #undef COPY_RANGE
     #undef COPY_RANGE_REVERSE
 }
-
-// Button presses
-/*static void on_button_back(ClickRecognizerRef recognizer, void *context) //back
-{
-  requestStateFromServer();
-}*/
-
-static void click_config_provider(void *context) { // unused
-  //window_single_click_subscribe(BUTTON_ID_BACK, on_button_back);
-}
-
 // Handles drawing icons layers
 static void icons_update_proc(Layer *layer, GContext *ctx) {
   // Set the draw color
@@ -381,10 +524,23 @@ static void icons_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
 
   // Handle attention icon
-  if(s_showingAttentionIcon)
+  if (s_stale) {
+    // A warning icon when two syncs are missing or TE4P has the game.
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+    const int x = 145, y = 131;
+#else
+    const int x = 119, y = 109;
+#endif
+    graphics_context_set_stroke_color(ctx, GColorBlack);
+    graphics_draw_circle(ctx, GPoint(x, y), 7);
+    graphics_fill_rect(ctx, GRect(x - 1, y - 5, 2, 6), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(x - 1, y + 3, 2, 2), 0, GCornerNone);
+    return;
+  }
+  if (s_showingAttentionIcon && s_bitmap_icon8)
   {
     #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
-    graphics_draw_bitmap_in_rect(ctx, s_bitmap_icon8, GRect(12+(40*3), 120, 27, 22)); 
+    graphics_draw_bitmap_in_rect(ctx, s_bitmap_icon8, GRect(12+(40*3), 120, 27, 22));
     #else
     graphics_draw_bitmap_in_rect(ctx, s_bitmap_icon8, GRect(108, 100, 22, 18));
     #endif
@@ -435,158 +591,26 @@ static void small_screen_update_proc(Layer *layer, GContext *ctx) {
   }
 }
 
-static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) {  
-  APP_LOG(APP_LOG_LEVEL_DEBUG, "inbox received");
-
-  Tuple *ready_tuple_t = dict_find(iter, MESSAGE_KEY_JSReady);
-
-  if(ready_tuple_t && !s_js_ready) {
-    // PebbleKit JS is ready! Safe to send messages
-    s_js_ready = true;
-
-    //requestStateFromServer(); //TODO use elsewhere
+static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) {
+  Tuple *configured = dict_find(iter, MESSAGE_KEY_Configured);
+  if (configured && configured->length) configure(iter, configured->value->uint8 != 0);
+  if (!s_configured) return;
+  Tuple *packet = dict_find(iter, MESSAGE_KEY_MotionData);
+  if (packet && packet->type == TUPLE_BYTE_ARRAY) {
+    accept_motion(packet->value->data, packet->length);
+    return;
   }
-
-  Tuple *UseSeconds_t = dict_find(iter, MESSAGE_KEY_UseSeconds);
-  if (UseSeconds_t)
-  {
-    bool useSeconds = UseSeconds_t->value->int8;
-    persist_write_bool(USE_SECONDS_KEY, useSeconds);
-
-    time_units = useSeconds ? SECOND_UNIT : MINUTE_UNIT;
-    // unsubscribe so we don't keep doing seconds
-    tick_timer_service_unsubscribe();
-
-    // Make sure the time is displayed from the start
-    update_time(s_time_on_big_screen ? s_screen_buffer : s_small_screen_buffer);
-    
-    // Register with TickTimerService
-    tick_timer_service_subscribe(time_units, tick_handler); 
-  }
-
-  Tuple *SwapScreens_t = dict_find(iter, MESSAGE_KEY_SwapScreens);
-  if (SwapScreens_t)
-  {
-    bool hasServerUrl = false;
-    bool skip = false;
-    if (persist_exists(API_URL_KEY))
-    {
-      char url[128];
-      persist_read_string(API_URL_KEY, url, sizeof(url));
-      hasServerUrl = !is_empty_or_whitespace(url);
-      if (!hasServerUrl)
-      {
-        //TODO test
-        //s_time_on_big_screen = true;
-        //ClearScreen(false);
-        //layer_mark_dirty(s_small_screen_layer);
-        //update_time(s_screen_buffer);
-        skip = true;
-      }
-    }
-    
-    if (!skip)
-    {
-      bool s_time_was_on_big_screen = s_time_on_big_screen;
-      s_time_on_big_screen = !(SwapScreens_t->value->int8);
-      persist_write_bool(TIME_ON_BIG_SCREEN_KEY, s_time_on_big_screen);
-      
-      if (s_time_on_big_screen != s_time_was_on_big_screen) // change happened
-      {
-        // copy tama screen to time screen
-        if (s_time_was_on_big_screen) // copy from small to big
-        {
-          memcpy(s_screen_buffer, s_small_screen_buffer, sizeof(s_screen_buffer));
-        }
-        else // copy from big to small
-        {
-          memcpy(s_small_screen_buffer, s_screen_buffer, sizeof(s_small_screen_buffer));
-        }
-        
-        layer_mark_dirty(s_time_on_big_screen ? s_small_screen_layer : s_screen_layer); 
-        update_time(s_time_on_big_screen ? s_screen_buffer : s_small_screen_buffer);
-      }
-    }
-  }
-
-  Tuple *APIServerUrl_t = dict_find(iter, MESSAGE_KEY_APIServerUrl);
-  if (APIServerUrl_t)
-  {
-    const char *url = APIServerUrl_t->value->cstring;
-    persist_write_string(API_URL_KEY, url);
-
-    bool hasServerUrl = !is_empty_or_whitespace(url);
-    APP_LOG(APP_LOG_LEVEL_DEBUG, "hasServerUrl2: %d", (int)hasServerUrl);
-
-    if (is_empty_or_whitespace(url))
-    {
-      gbitmap_destroy(s_bitmap_bg);
-      #if defined(PBL_COLOR)
-        s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE); 
-      #else
-        s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE_BW);
-      #endif
-      bitmap_layer_set_bitmap(s_background_layer, s_bitmap_bg);
-      
-      s_time_on_big_screen = true;
-      // clear small screen
-      ClearScreen(false);
-      layer_mark_dirty(s_small_screen_layer);
-      update_time(s_screen_buffer);
-
-      // hide attention icon
-      s_showingAttentionIcon = false;
-      layer_mark_dirty(s_icons_layer);
-    }
-    else
-    {
-      gbitmap_destroy(s_bitmap_bg);
-      #if defined(PBL_COLOR)
-        s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE_SCREEN); 
-      #else
-        s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE_BW_SCREEN);
-      #endif
-      bitmap_layer_set_bitmap(s_background_layer, s_bitmap_bg);
-      requestStateFromServer();
-    }
-  }
-
-  // Handle (error) messages //TODO probably wanna remove?
-  Tuple *JSMessage_t = dict_find(iter, MESSAGE_KEY_JSMessage);
-  if (JSMessage_t)
-  {
-    char *jsMessage = JSMessage_t->value->cstring;
-    Message(jsMessage);
-  }
-
-  // Handle incoming save state
-  Tuple *STATEmemory_t = dict_find(iter, MESSAGE_KEY_STATEmemory);
-  //Tuple *STATEselected_icon_t = dict_find(iter, MESSAGE_KEY_STATEselected_icon);
-  Tuple *STATEshowing_attention_icon_t = dict_find(iter, MESSAGE_KEY_STATEshowing_attention_icon);
-
-  if (STATEmemory_t && STATEshowing_attention_icon_t)
-  {
-    // handle screen
-    uint8_t *state_memory = STATEmemory_t->value->data;
-
-    memcpy(memory, state_memory, sizeof(memory));
-    set_screen_to_last_state(memory); 
-
-    // handle attention icon
-    bool wasShowingAttentionIcon = s_showingAttentionIcon;
-    s_showingAttentionIcon = STATEshowing_attention_icon_t->value->int8;
-    
-    // vibrate if going from no attention icon to attention icon
-    if (!wasShowingAttentionIcon && s_showingAttentionIcon)
-    {
-      vibes_long_pulse();
-      //vibes_double_pulse();
-    }
-
-    layer_mark_dirty(s_icons_layer);
+  // Old Tama Link servers have no motion header. Preserve their original LCD.
+  Tuple *ram = dict_find(iter, MESSAGE_KEY_STATEmemory);
+  Tuple *attention = dict_find(iter, MESSAGE_KEY_STATEshowing_attention_icon);
+  if (ram && ram->type == TUPLE_BYTE_ARRAY && ram->length == MEM_BUFFER_SIZE &&
+      attention && attention->length) {
+    suspend_playback();
+    s_motion.count = 0;
+    set_screen_to_last_state(ram->value->data);
+    mark_received(attention->value->uint8 != 0, 0);
   }
 }
-
 static void DrawBitmap(bool (*screen)[LCD_WIDTH],
                        const uint8_t *bitmap,
                        uint8_t width,
@@ -668,21 +692,8 @@ static void update_time(bool (*screen)[LCD_WIDTH])
   int minute = tick_time->tm_min;
   int second = tick_time->tm_sec;
 
-  if (minute != s_prev_minute) // fetch screen every minute if url is not empty
-  {
-    bool hasServerUrl = false;
-    if (persist_exists(API_URL_KEY))
-    {
-      char url[128];
-      persist_read_string(API_URL_KEY, url, sizeof(url));
-      hasServerUrl = !is_empty_or_whitespace(url);
-      if (hasServerUrl)
-      {
-        requestStateFromServer();
-      }
-    }
-  }
 
+  if (s_prev_minute >= 0 && minute != s_prev_minute) requestStateFromServer();
   if (clock_is_24h_style())
   {
     hour = tick_time->tm_hour;
@@ -701,6 +712,7 @@ static void update_time(bool (*screen)[LCD_WIDTH])
       DrawBitmap(screen, am, 6, 8, 3, 8);
     }
 
+    if (hour == 0) hour = 12;
     if (hour >= 13)
     {
       hour -= 12;
@@ -721,7 +733,7 @@ static void update_time(bool (*screen)[LCD_WIDTH])
   if (minute >= 10)
   {
     minute1 = minute/10;
-  } 
+  }
   DrawBigDigit(screen, minute1, 14, 0);
   // 2nd digit minute
   DrawBigDigit(screen, minute - (minute1 * 10), 19, 0);
@@ -762,7 +774,7 @@ static void update_time(bool (*screen)[LCD_WIDTH])
   s_prev_minute = minute;
 
   // redraw time screen
-  layer_mark_dirty(s_time_on_big_screen ? s_screen_layer : s_small_screen_layer); 
+  layer_mark_dirty(s_time_on_big_screen ? s_screen_layer : s_small_screen_layer);
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
@@ -772,13 +784,6 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
 static void main_window_load(Window *window) {
   // Get information about the Window
   Layer *window_layer = window_get_root_layer(window);
-
-  // Create GBitmap for background 
-#if defined(PBL_COLOR)
-  s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE); 
-#else
-  s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE_BW);
-#endif
 
   // Create background layer
 #if defined(PBL_PLATFORM_CHALK)
@@ -792,27 +797,7 @@ static void main_window_load(Window *window) {
 #endif
   bitmap_layer_set_compositing_mode(s_background_layer, GCompOpSet);
 
-  // set the bg bitmap
-  bool hasServerUrl = false;
-  if (persist_exists(API_URL_KEY))
-  {
-    char url[128];
-    persist_read_string(API_URL_KEY, url, sizeof(url));
-    hasServerUrl = !is_empty_or_whitespace(url);
-  }
-
-  if (hasServerUrl)
-  {
-    gbitmap_destroy(s_bitmap_bg);
-
-    #if defined(PBL_COLOR)
-      s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE_SCREEN); 
-    #else
-      s_bitmap_bg = gbitmap_create_with_resource(RESOURCE_ID_BG_IMAGE_BW_SCREEN);
-    #endif
-  }
-
-  bitmap_layer_set_bitmap(s_background_layer, s_bitmap_bg);
+  refresh_background();
 
   // Add it as a child layer to the Window's root layer
   layer_add_child(window_layer, bitmap_layer_get_layer(s_background_layer));
@@ -823,10 +808,10 @@ static void main_window_load(Window *window) {
   // Create icons layer
 #if defined(PBL_PLATFORM_CHALK)
   s_icons_layer = layer_create(GRect(0+18, 24+6, 144, 146));
-#elif defined(PBL_PLATFORM_GABBRO) 
-  s_icons_layer = layer_create(GRect(0+45, 60, 180, 183)); 
+#elif defined(PBL_PLATFORM_GABBRO)
+  s_icons_layer = layer_create(GRect(0+45, 60, 180, 183));
 #elif defined(PBL_PLATFORM_EMERY)
-  s_icons_layer = layer_create(GRect(0+15, 44, 180, 183)); 
+  s_icons_layer = layer_create(GRect(0+15, 44, 180, 183));
 #else
   s_icons_layer = layer_create(GRect(0, 24, 144, 146));
 #endif
@@ -847,7 +832,7 @@ static void main_window_load(Window *window) {
 #endif
   layer_set_update_proc(s_screen_layer, screen_update_proc);
 
-  // Add to window  
+  // Add to window
   layer_add_child(window_layer, s_screen_layer);
 
   // Create small screen Layer
@@ -862,133 +847,64 @@ static void main_window_load(Window *window) {
 #endif
   layer_set_update_proc(s_small_screen_layer, small_screen_update_proc);
 
-  // Add to window  
+  // Add to window
   layer_add_child(window_layer, s_small_screen_layer);
 
-  // Font
-  //s_lcd_font    = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_SMALL_LCD_9));
-
-  // Create text layer
-  #if defined(PBL_PLATFORM_CHALK)
-  s_text_layer = text_layer_create(GRect(6+18, 60+6, 128, 50)); 
-  #elif defined(PBL_PLATFORM_GABBRO)
-  s_text_layer = text_layer_create(GRect(50, 60+46, 158, 50));
-  #elif defined(PBL_PLATFORM_EMERY)
-  s_text_layer = text_layer_create(GRect(20, 60+30, 158, 50));
-  #else   
-  s_text_layer = text_layer_create(GRect(6, 60, 128, 50)); 
-  #endif
-  text_layer_set_background_color(s_text_layer, GColorClear);
-  //Message("Fake:time:seconds");
-  text_layer_set_text_alignment(s_text_layer, GTextAlignmentCenter);
-  text_layer_set_overflow_mode(s_text_layer, GTextOverflowModeWordWrap);
-  layer_add_child(window_layer, text_layer_get_layer(s_text_layer));
 }
 
 static void main_window_unload(Window *window) {
-  // Destroy backrgound bitmap and its layer
-  gbitmap_destroy(s_bitmap_bg);
   bitmap_layer_destroy(s_background_layer);
-
-  // Destroy text layer
-  text_layer_destroy(s_text_layer);
-
-  // Unload font
-  //fonts_unload_custom_font(s_lcd_font);
-
-  // Destroy icon bitmaps
-  gbitmap_destroy(s_bitmap_icon8);
-
-  // Destory icons layer
+  if (s_bitmap_bg) gbitmap_destroy(s_bitmap_bg);
+  if (s_bitmap_icon8) gbitmap_destroy(s_bitmap_icon8);
   layer_destroy(s_icons_layer);
-
-  // Destroy screen layer
   layer_destroy(s_screen_layer);
-
-  // Destroy small screen layer
   layer_destroy(s_small_screen_layer);
 }
 
-static void init() {
-  // Create main Window element and assign to pointer
+static void requestStateFromServer(void) {
+  if (!s_configured) return;
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  dict_write_uint8(out, MESSAGE_KEY_RequestState, 1);
+  dict_write_end(out);
+  // A missed update expires locally. Never quit the clock on a failed send.
+  app_message_outbox_send();
+}
+
+static void init(void) {
+  s_configured = persist_read_bool(CONFIGURED_KEY);
+  s_stale = s_configured;
+  s_showingAttentionIcon = persist_read_bool(ALERT_KEY);
+  s_swap = persist_exists(TIME_ON_BIG_SCREEN_KEY) && !persist_read_bool(TIME_ON_BIG_SCREEN_KEY);
+  s_time_on_big_screen = !s_configured || !s_swap;
+  s_mode = persist_read_int(MOTION_MODE_KEY);
+  if (s_mode > STILL) s_mode = ON_GESTURE;
+  time_units = persist_read_bool(USE_SECONDS_KEY) ? SECOND_UNIT : MINUTE_UNIT;
   s_main_window = window_create();
-
-  // Set handlers to manage the elements inside the Window
   window_set_window_handlers(s_main_window, (WindowHandlers) {
-    .load = main_window_load,
-    .unload = main_window_unload
+    .load = main_window_load, .unload = main_window_unload
   });
-  
-  // Listen for seconds
-  //tick_timer_service_subscribe(SECOND_UNIT, tick_handler);
-
-  // Show the Window on the watch, with animated=true
   window_stack_push(s_main_window, true);
-
-  // Open AppMessage connection
   app_message_register_inbox_received(prv_inbox_received_handler);
-  //app_message_open(256, 128); 
-  app_message_open(2048, 2048); // tested on pebble 2 duo
-
-  // Listen for button events
-  window_set_click_config_provider(s_main_window, click_config_provider);
-
-  bool useSeconds = true;
-  if (persist_exists(USE_SECONDS_KEY))
-  {
-    useSeconds = persist_read_bool(USE_SECONDS_KEY);
+  if (app_message_open(640, 64) != APP_MSG_OK) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "AppMessage unavailable");
   }
-  time_units = useSeconds ? SECOND_UNIT : MINUTE_UNIT;
-
-  s_time_on_big_screen = true;
-  if (persist_exists(TIME_ON_BIG_SCREEN_KEY))
-  {
-    s_time_on_big_screen = persist_read_bool(TIME_ON_BIG_SCREEN_KEY);
-  }
-
-  // Make sure the time is displayed from the start
-  update_time(s_time_on_big_screen ? s_screen_buffer : s_small_screen_buffer);
-
-  // Register with TickTimerService
-  tick_timer_service_subscribe(time_units, tick_handler); 
+  battery_changed(battery_state_service_peek());
+  battery_state_service_subscribe(battery_changed);
+  app_focus_service_subscribe(focus_changed);
+  refresh_clock();
+  tick_timer_service_subscribe(time_units, tick_handler);
 }
 
-static void requestStateFromServer()
-{ 
-  APP_LOG(APP_LOG_LEVEL_DEBUG, "Requesting state from server...");
-
-  // Declare the dictionary's iterator
-  DictionaryIterator *out_iter;
-
-  // Prepare the outbox buffer for this message
-  AppMessageResult result = app_message_outbox_begin(&out_iter);
-  if(result == APP_MSG_OK) {
-    // Construct the message
-    int value = 1;
-    dict_write_int(out_iter, MESSAGE_KEY_RequestState, &value, sizeof(int8_t), false);
-    dict_write_end(out_iter);
-    // Send this message
-    result = app_message_outbox_send();
-
-    // Check the result
-    if(result != APP_MSG_OK) {
-      APP_LOG(APP_LOG_LEVEL_ERROR, "Error sending the outbox: %d", (int)result);
-    }
-    else
-    {
-      APP_LOG(APP_LOG_LEVEL_DEBUG, "State request sent to phone!");
-    }
-  } else {
-    // The outbox cannot be used right now
-    APP_LOG(APP_LOG_LEVEL_ERROR, "Error preparing the outbox: %d", (int)result);
-    Quit();
-  }
-}
-
-static void deinit() {
-  window_destroy(s_main_window);
-
+static void deinit(void) {
+  suspend_playback();
+  cancel_timer(&s_expiry);
+  if (s_listening) accel_tap_service_unsubscribe();
+  app_focus_service_unsubscribe();
+  battery_state_service_unsubscribe();
   tick_timer_service_unsubscribe();
+  app_message_deregister_callbacks();
+  window_destroy(s_main_window);
 }
 
 int main(void) {

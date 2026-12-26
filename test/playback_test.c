@@ -1,0 +1,170 @@
+// cc -std=gnu99 -Itest/stub test/playback_test.c TamaTime/src/c/motion.c -o /tmp/playback_test
+// Exercise the watchface's actual handlers against a deterministic, offline clock.
+#include <stdio.h>
+#include <pebble.h>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wreturn-type"
+#define main watchface_main
+#include "../TamaTime/src/c/tamagotchi_face.c"
+#undef main
+#pragma GCC diagnostic pop
+
+static void option(DictionaryIterator *it, int key, uint8_t value) {
+  it->field[key].length = 1;
+  it->field[key].value->uint8 = value;
+}
+
+static void settings_message(bool configured, uint8_t mode) {
+  DictionaryIterator it = {0};
+  option(&it, MESSAGE_KEY_JSReady, 1);
+  option(&it, MESSAGE_KEY_Configured, configured);
+  option(&it, MESSAGE_KEY_MotionMode, mode);
+  prv_inbox_received_handler(&it, NULL);
+}
+
+// Six 500 ms steps at x=0..5 with a closing marker at x=0, or a still at x=7.
+static void receive(uint8_t flags, bool walking) {
+  DictionaryIterator it = {0};
+  Tuple *packet = &it.field[MESSAGE_KEY_MotionData];
+  packet->type = TUPLE_BYTE_ARRAY;
+  packet->length = walking ? 87 : 70;
+  uint8_t *b = packet->value->data;
+  b[0] = 1;
+  b[1] = flags;
+  b[2] = 1;
+  b[3] = 2;
+  b[4] = walking ? 128 : 1;
+  if (walking) {
+    b[68] = 1;
+    b[69] = 7;
+    b[70] = b[71] = b[72] = 1;
+    for (int i = 0; i < 7; ++i) {
+      b[73 + 2 * i] = i % 6;
+      b[74 + 2 * i] = 0x90;
+    }
+  }
+  prv_inbox_received_handler(&it, NULL);
+}
+
+static void continuous(void) {
+  settings_message(true, ALWAYS);
+  receive(0, true);
+  assert(s_step_timer && !on_tap && pet_lcd()[0][0]);
+  // No gesture needed. Crossing a minute must not restart at pose zero.
+  elapse(60500);
+  assert(pet_lcd()[0][1] && sends == 0);
+  tick_handler(NULL, MINUTE_UNIT);
+  tick_handler(NULL, SECOND_UNIT);
+  assert(sends == 1);
+  receive(0, true);
+  assert(pet_lcd()[0][1]);
+  elapse(500);
+  assert(pet_lcd()[0][2] && sends == 1);
+  focus_changed(false);
+  elapse(1500);
+  assert(!s_step_timer && pet_lcd()[0][2]);
+  receive(0, true);
+  assert(!s_step_timer);
+  focus_changed(true);
+  assert(s_step_timer);
+  elapse(EXPIRE_MS - 1);
+  assert(!s_stale && s_step_timer);
+  elapse(1);
+  assert(s_stale && !s_step_timer && !on_tap);
+  focus_changed(false);
+  focus_changed(true);
+  assert(!s_step_timer && sends == 1);
+  receive(0, true);
+  assert(s_step_timer && !s_stale);
+  receive(0, false);
+  assert(!s_step_timer && pet_lcd()[0][7]);
+}
+
+static void legacy(void) {
+  receive(0, true);
+  assert(s_step_timer);
+  DictionaryIterator it = {0};
+  Tuple *ram = &it.field[MESSAGE_KEY_STATEmemory];
+  ram->type = TUPLE_BYTE_ARRAY;
+  ram->length = MEM_BUFFER_SIZE - 1;
+  ram->value->data[320] = 2;
+  option(&it, MESSAGE_KEY_STATEshowing_attention_icon, 0);
+  prv_inbox_received_handler(&it, NULL);
+  assert(s_step_timer); // truncated legacy payload was discarded
+  ram->length = MEM_BUFFER_SIZE;
+  prv_inbox_received_handler(&it, NULL);
+  assert(!s_step_timer && pet_lcd()[1][0] && !pet_lcd()[0][0]);
+}
+
+static void taps(void) {
+  settings_message(true, ON_GESTURE);
+  receive(0, true);
+  int before = sends;
+  assert(on_tap && !s_step_timer && pet_lcd()[0][0]);
+  on_tap(0, 1);
+  assert(s_step_timer && pet_lcd()[0][1]);
+  elapse(1000);
+  on_tap(0, 1);
+  elapse(3000);
+  assert(!s_step_timer);
+  on_tap(0, 1); // cooldown
+  assert(!s_step_timer);
+  elapse(4000);
+  on_tap(0, 1);
+  assert(s_step_timer);
+  battery_changed((BatteryChargeState){10, false});
+  assert(!s_step_timer && !on_tap);
+  battery_changed((BatteryChargeState){10, true});
+  assert(on_tap);
+  focus_changed(false);
+  assert(!on_tap);
+  focus_changed(true);
+  assert(on_tap);
+  settings_message(true, STILL);
+  assert(!on_tap && !s_step_timer);
+  receive(0, true);
+  assert(!s_step_timer && pet_lcd()[0][0] && sends == before);
+}
+
+static void alerts(void) {
+  settings_message(true, ALWAYS);
+  receive(MOTION_STALE | MOTION_ATTENTION, true);
+  assert(s_stale && !s_step_timer && !buzzes);
+  receive(MOTION_PAUSED | MOTION_ATTENTION, true);
+  assert(!s_step_timer && !buzzes);
+  receive(MOTION_ATTENTION, true);
+  assert(s_step_timer && !s_stale && buzzes == 1);
+  elapse(EXPIRE_MS);
+  receive(MOTION_ATTENTION, true);
+  receive(MOTION_ATTENTION, false);
+  assert(!s_step_timer && buzzes == 1);
+  receive(0, false);
+  receive(MOTION_ATTENTION, true);
+  assert(buzzes == 2);
+  settings_message(false, ALWAYS);
+  assert(!s_step_timer && !s_expiry && !on_tap && !s_showingAttentionIcon);
+  int before = sends;
+  receive(MOTION_ATTENTION, true);
+  elapse(60000);
+  tick_handler(NULL, MINUTE_UNIT);
+  assert(!s_step_timer && !s_expiry && buzzes == 2 && sends == before);
+}
+
+int main(void) {
+  // Cold start with a saved configuration, even if JSReady never arrives.
+  persist_write_bool(CONFIGURED_KEY, true);
+  init();
+  assert(s_stale && !sends);
+  elapse(60000);
+  tick_handler(NULL, MINUTE_UNIT);
+  assert(sends == 1 && s_stale);
+  sends = 0;
+  continuous();
+  legacy();
+  taps();
+  alerts();
+  deinit();
+  puts("Playback, sync, gesture, focus, expiry and attention OK");
+  return 0;
+}

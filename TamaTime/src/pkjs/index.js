@@ -1,158 +1,235 @@
-var messageKeys = require('message_keys');
+'use strict';
 
-const LAST_STATE_KEY = "LAST_STATE";
-const APISERVER_KEY = "APISERVER";
-const PEBBLE_ID_KEY = "PEBBLE_ID";
-const ROMURL_KEY = "ROMURL";
-const SERVER_SAVE_FAILED_KEY = "SERVER_SAVE_FAILED";
-
-// Import the Clay package
 var Clay = require('@rebble/clay');
-// Load our Clay configuration file
-var clayConfig = require('./config');
-// Initialize Clay
-var clay = new Clay(clayConfig, null, {autoHandleEvents: false});
+var configuration = require('./config');
+var messageKeys = require('message_keys');
+var SETTINGS = 'TAMATIME_LINK';
+var options = loadOptions();
+var clay = new Clay(configuration(options), validateForm, { autoHandleEvents: false });
+var activeRequest = null;
+var lastRequest = 0;
+var sending = null;
+var pendingImage = null;
+var pendingOptions = false;
+var clearPrevious = false;
+var revision = 0;
 
-var xhrRequest = function (url, type, data, callback, errorCallback, timeout = 10000) {
-  var xhr = new XMLHttpRequest();
-
-  xhr.timeout = timeout; // in milliseconds (10s default)
-
-  xhr.onload = function () {
-    if (xhr.status >= 200 && xhr.status < 300) {
-      callback(xhr.responseText);
-    } else {
-      if (errorCallback) {
-        errorCallback(xhr.status, xhr.responseText);
-      }
+// Standalone Clay callback. Re-enter the private ID when the destination changes.
+// The previous ID is never embedded in the configuration page.
+function validateForm() {
+  var page = this;
+  page.on(page.EVENTS.AFTER_BUILD, function () {
+    var url = page.getItemByMessageKey('APIServerUrl').$manipulatorTarget[0];
+    var id = page.getItemByMessageKey('PebbleID').$manipulatorTarget[0];
+    var previous = url.value;
+    function validate() {
+      var target = url.value.trim().replace(/\/+$/, '');
+      var hasSavedId = previous && previous === target;
+      id.setCustomValidity(target && !hasSavedId && !id.value.trim()
+        ? 'Incolla x-pebble-id dalle impostazioni di TE4P.' : '');
     }
-  };
-
-  xhr.onerror = function () {
-    if (errorCallback) {
-      errorCallback('network_error', null);
-    }
-  };
-
-  xhr.ontimeout = function () {
-    if (errorCallback) {
-      errorCallback('timeout', null);
-    }
-  };
-
-  xhr.open(type, url);
-
-  // Send opaque watch identifier so the API can identify your tamagotchi. Needed if Api Server is v1.2 or higher
-  let pebbleID = localStorage.getItem(PEBBLE_ID_KEY);
-  if(pebbleID !== null && pebbleID.trim().length !== 0) {
-    xhr.setRequestHeader('x-pebble-id', pebbleID);
-    console.log("Pebble ID:" + pebbleID);
-  }
-
-  // Set JSON header if sending data
-  if (data) {
-    xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8');
-    xhr.send(JSON.stringify(data));
-  } else {
-    xhr.send();
-  }
-};
-
-function FetchScreenInfoAndSendToWatch() // Send last save state back to watch
-{
-    console.log("api server: " + localStorage.getItem(APISERVER_KEY));
-    if(localStorage.getItem(APISERVER_KEY) !== null && localStorage.getItem(APISERVER_KEY).trim().length !== 0)
-    {
-        //Pebble.sendAppMessage({'JSMessage': "Trying to sync with server..."});
-        xhrRequest(localStorage.getItem(APISERVER_KEY) + "/state", 'GET', null, 
-        (responseText) => { // success
-            console.log("Successfully fetched save state from server: " + responseText);
-
-            // parse it
-            let serverState = JSON.parse(responseText);
-
-            if(serverState.memory[0] === null)
-            {
-                console.log("Empty state received. No need to show anything to user. Did you already use Tamagotchi Emulator 4 Pebble with this server?");
-                //Pebble.sendAppMessage({'JSMessage': "Empty state received. Restoring from local storage..."});
-                return;
-            }
-
-            let parsedDict = {
-                'STATEmemory': serverState.memory,
-                'STATEshowing_attention_icon': serverState.showing_attention_icon
-            };
-
-            console.log("Sending save state screen info from server to watch....");
-            SendDictRetrying(parsedDict);
-
-        }, 
-        (error, response) => { // fail
-            console.log("Failed to fetch from server. Error: " + error);
-            //Pebble.sendAppMessage({'JSMessage': "Sync failed! Restoring from local storage..."});
-        }, 5000);
-    }
-}
-
-function SendDictRetrying(dict)
-{
-    Pebble.sendAppMessage(dict, 
-    () => { console.log("Success"), 
-    () => { // on fail
-        console.log("Retrying...");
-        setTimeout(() => {
-            SendDictRetrying(dict);
-        }, 100); 
-    }}); 
-}
-
-// Listen for when the watchface is opened
-Pebble.addEventListener('ready', 
-    function(e) {
-        console.log('PebbleKit JS ready!');
-
-        // Update s_js_ready on watch
-        Pebble.sendAppMessage({'JSReady': 1});
-
-        FetchScreenInfoAndSendToWatch(); // run on start
-    }   
-);
-
-// Listen for appmessage
-Pebble.addEventListener('appmessage', function(e) {
-    var dict = e.payload;
-    console.log("Got message: " + JSON.stringify(dict));
-
-    if ('RequestState' in dict)
-    {
-      FetchScreenInfoAndSendToWatch();
-    }
-    /*if ('STATEpc' in dict)
-    {
-        SaveStateAfterClosingApp(dict);
-    }*/
+    url.addEventListener('input', validate);
+    id.addEventListener('input', validate);
+    validate();
   });
+}
 
-// We need to implement this since we are overriding events in webviewclosed
-Pebble.addEventListener('showConfiguration', 
-    function(e) {
-        clay.config = clayConfig;
-        Pebble.openURL(clay.generateUrl());
+function clean(input) {
+  var url = typeof input.APIServerUrl === 'string' ? input.APIServerUrl.trim().replace(/\/+$/, '') : '';
+  var id = typeof input.PebbleID === 'string' ? input.PebbleID.trim() : '';
+  // Never query /pebble/state or /state: they can transfer control of the game.
+  if (!/^https?:\/\/(?:[a-zA-Z0-9._-]+|\[[a-fA-F0-9:.]+\])(?::\d{1,5})?(?:\/[a-zA-Z0-9_~-]+)*\/watchface$/.test(url) ||
+      /\/pebble\//i.test(url) || url.length > 512 || !/^[\x21-\x7e]{1,512}$/.test(id)) {
+    url = '';
+    id = '';
+  }
+  var mode = Number(input.MotionMode);
+  return {
+    APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 ? mode : 0,
+    UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true
+  };
+}
+
+function loadOptions() {
+  try {
+    return clean(JSON.parse(localStorage.getItem(SETTINGS)) || {});
+  } catch (e) {
+    return clean({});
+  }
+}
+
+// One AppMessage transaction at a time. Coalesce pending data, always send
+// changed settings first, and discard obsolete retries after reconfiguration.
+function flush() {
+  // A suspended phone can miss a Bluetooth callback. Recover on the next
+  // watch request without a polling timer, ignoring any late ACK.
+  var now = Date.now();
+  if (sending && now >= sending.at && now - sending.at < 15000) return;
+  sending = null;
+  if (now < lastRequest || now - lastRequest > 15000) pendingImage = null;
+  if (!(clearPrevious || pendingOptions || pendingImage)) return;
+  var version = revision;
+  var key = clearPrevious ? 'clear' : pendingOptions ? 'settings' : 'image';
+  var payload;
+  if (key === 'clear') {
+    payload = { Configured: 0 };
+  } else if (key === 'settings') {
+    payload = {
+      JSReady: 1, Configured: options.APIServerUrl ? 1 : 0,
+      MotionMode: options.MotionMode, UseSeconds: +options.UseSeconds, SwapScreens: +options.SwapScreens
+    };
+  } else {
+    payload = pendingImage;
+    pendingImage = null;
+  }
+
+  var transaction = sending = { at: now };
+  function send(attempt) {
+    if (transaction !== sending) return;
+    if (version !== revision || Date.now() - transaction.at >= 15000) {
+      sending = null;
+      flush();
+      return;
     }
-);
-
-// Listen for when web view is closed
-Pebble.addEventListener('webviewclosed',
-    function(e) {
-        if (e && !e.response) { return; }
-    
-        var dict = clay.getSettings(e.response);
-
-        //var dictToSend = {'APIServerURL': dict[messageKeys.APIServerUrl], 'UseSeconds': dict[messageKeys.UseSeconds], 'SwapScreens': dict[messageKeys.SwapScreens]};
-        //console.log("Dict: " + JSON.stringify(dictToSend));
-        SendDictRetrying(dict);
-        
-        localStorage.setItem(APISERVER_KEY, dict[messageKeys.APIServerUrl]);
-        localStorage.setItem(PEBBLE_ID_KEY, dict[messageKeys.PebbleID]);
+    var finished = false;
+    function finish(success) {
+      if (finished || transaction !== sending) return;
+      finished = true;
+      if (version === revision) {
+        if (!success) {
+          if (attempt < 2) {
+            setTimeout(function () { send(attempt + 1); }, attempt ? 600 : 200);
+          } else {
+            sending = null;
+          }
+          return;
+        }
+        if (key === 'clear') clearPrevious = false;
+        if (key === 'settings') pendingOptions = false;
+      }
+      sending = null;
+      flush();
     }
-);
+    try {
+      Pebble.sendAppMessage(payload, function () { finish(true); }, function () { finish(false); });
+    } catch (e) {
+      finish(false);
+    }
+  }
+  send(0);
+}
+
+function bytes(values, min, max) {
+  return Array.isArray(values) && values.length >= min && values.length <= max &&
+    values.every(function (b) { return typeof b === 'number' && b === (b & 255); });
+}
+
+function screenMessage(data) {
+  if (!data) return null;
+  if (bytes(data.motion, 70, 448) && data.motion[0] === 1) {
+    return { MotionData: data.motion };
+  }
+  // Older Tama Link versions return the full state. Only forward display
+  // memory and the attention flag as expected by the legacy C decoder.
+  var attention = data.showing_attention_icon;
+  if (bytes(data.memory, 464, 464) && [0, 1, true, false].indexOf(attention) !== -1) {
+    return { STATEmemory: data.memory, STATEshowing_attention_icon: +attention };
+  }
+  return null;
+}
+
+function requestState() {
+  var now = Date.now();
+  if (!options.APIServerUrl || (now >= lastRequest && now - lastRequest < 5000)) return;
+  cancelRequest();
+  lastRequest = now;
+  var xhr = new XMLHttpRequest();
+  activeRequest = xhr;
+  function failed() {
+    if (activeRequest === xhr) activeRequest = null;
+  }
+  xhr.onerror = xhr.onabort = xhr.ontimeout = failed;
+  xhr.onload = function () {
+    if (activeRequest !== xhr) return;
+    activeRequest = null;
+    if (xhr.status < 200 || xhr.status >= 300 || Date.now() - now > 5000) return;
+    try {
+      pendingImage = screenMessage(JSON.parse(xhr.responseText));
+      flush();
+    } catch (e) {
+      // Keep the last confirmed picture. The watch tracks its expiry.
+    }
+  };
+  try {
+    xhr.open('GET', options.APIServerUrl + '/state', true);
+    xhr.timeout = 5000;
+    xhr.setRequestHeader('x-pebble-id', options.PebbleID);
+    xhr.setRequestHeader('X-Tama-Motion', '1');
+    xhr.send();
+  } catch (e) {
+    failed();
+  }
+}
+
+function cancelRequest() {
+  var old = activeRequest;
+  activeRequest = null;
+  if (old && old.abort) {
+    try { old.abort(); } catch (e) { /* Already detached. */ }
+  }
+}
+
+Pebble.addEventListener('ready', function () {
+  pendingOptions = true;
+  flush();
+  requestState();
+});
+
+Pebble.addEventListener('appmessage', function (event) {
+  var data = event && event.payload;
+  if (data && ('RequestState' in data || messageKeys.RequestState in data)) {
+    flush();
+    requestState();
+  }
+});
+
+Pebble.addEventListener('showConfiguration', function () {
+  clay.config = configuration(options);
+  clay.meta.accountToken = clay.meta.watchToken = '';
+  Pebble.openURL(clay.generateUrl());
+});
+
+// Clay's getSettings would also store the raw ID in clay-settings and
+// include it in the next WebView URL. Read the five form fields explicitly.
+Pebble.addEventListener('webviewclosed', function (event) {
+  if (!event || !event.response) return;
+  var next;
+  try {
+    var raw = event.response;
+    var fields = JSON.parse(raw.charAt(0) === '{' ? raw : decodeURIComponent(raw));
+    var url = fields.APIServerUrl.value.trim().replace(/\/+$/, '');
+    var id = fields.PebbleID.value.trim();
+    if (!id && url === options.APIServerUrl) id = options.PebbleID;
+    next = clean({
+      APIServerUrl: url, PebbleID: id, MotionMode: fields.MotionMode.value,
+      UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value
+    });
+    if (url && !next.APIServerUrl) return;
+    localStorage.setItem(SETTINGS, JSON.stringify(next));
+  } catch (e) {
+    return;
+  }
+
+  var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
+  if (changed) {
+    clearPrevious = !!(options.APIServerUrl && next.APIServerUrl);
+    pendingImage = null;
+    cancelRequest();
+    lastRequest = 0;
+  }
+  revision++;
+  options = next;
+  pendingOptions = true;
+  flush();
+  if (changed) requestState();
+});
