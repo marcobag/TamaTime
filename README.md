@@ -65,7 +65,10 @@ The watch replays recent LCD poses locally, without running a second game.
 A visible change in activity, sleep, takeover, pause or insufficient history
 can result in a still at the next sync. Allow a full sync after returning
 from the game. OFFLINE or a circled exclamation indicates unavailable or expired data.
-The last picture remains when updates stop for 125 seconds. The attention
+The last picture remains when updates stop for 125 seconds. Studio and
+Living World show the last valid sync time beside OFFLINE (OFF on compact
+layouts) if it was received today in this session. The time is kept in RAM.
+The attention
 vibration follows the server flag and respects Quiet Time where supported.
 No animation step can generate a vibration.
 Legacy Tama Link servers display a still. Configuration uses Italian labels.

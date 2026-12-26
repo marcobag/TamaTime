@@ -150,7 +150,18 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   const char *msg = NULL;
   GColor ink = GColorFromHEX(0x55FFAA);
   if (!configured) msg="TAMA LINK";
-  else if (stale || (flags&128)) msg="OFFLINE";
+  else if (stale || (flags&128)) {
+    msg="OFFLINE";
+    time_t now=time(NULL);
+    if (s_last_sync && now>=s_last_sync) {
+      const struct tm *last=localtime(&s_last_sync);
+      if (last && last->tm_year==tm->tm_year && last->tm_yday==tm->tm_yday) {
+        snprintf(text,sizeof(text),"%s %02d:%02d",seconds || !clock24 ? "OFF" : "OFFLINE",
+                 last->tm_hour,last->tm_min);
+        msg=text;
+      }
+    }
+  }
   else if (paused || (flags&8)) msg="PAUSA";
   else if (flags&32) msg="IN RICORDO";
   else if (flags&64) msg="UOVO";

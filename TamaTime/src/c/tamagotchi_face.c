@@ -44,6 +44,10 @@ static void select_layout(void);
 #define HAS_LIGHT
 static bool s_listening_light;
 #endif
+#if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
+// Session only. Never write a timestamp to flash on the minute tick.
+static time_t s_last_sync;
+#endif
 
 static bool automatic_on_battery(void) {
   return s_mode == AUTO && !s_power.is_charging && !s_power.is_plugged;
@@ -250,6 +254,13 @@ static void mark_received(bool attention, uint8_t flags) {
   cancel_timer(&s_expiry);
   s_stale = (flags & MOTION_STALE) != 0;
   if (!s_stale) {
+#if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
+    if (!(flags & MOTION_PAUSED)
+#ifdef HAS_STUDIO
+        && !(s_detail[0] && (s_detail[5] & 128))
+#endif
+    ) s_last_sync = time(NULL);
+#endif
     s_expiry = app_timer_register(EXPIRE_MS, expire, NULL);
     if (!s_expiry) s_stale = true;
   }
@@ -343,6 +354,9 @@ static void configure(DictionaryIterator *iter, bool configured) {
     suspend_playback();
   }
   if (!configured) {
+#if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
+    s_last_sync = 0;
+#endif
 #ifdef HAS_STUDIO
     s_has_image = false;
     s_detail[0] = 0;
@@ -975,7 +989,8 @@ static void dial_update(Layer *layer, GContext *ctx) {
   if (!s_studio && !s_detail_timer) return;
   GRect view = layer_get_unobstructed_bounds(layer);
   time_t now = time(NULL);
-  studio_draw(ctx, view, localtime(&now), pet_lcd(), s_power, s_mode,
+  const struct tm current = *localtime(&now);
+  studio_draw(ctx, view, &current, pet_lcd(), s_power, s_mode,
               !s_time_on_big_screen, time_units == SECOND_UNIT, s_configured,
               s_stale, s_showingAttentionIcon, s_motion.flags & MOTION_PAUSED, s_has_image);
 }

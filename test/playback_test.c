@@ -75,15 +75,19 @@ static void continuous(void) {
   assert(!s_step_timer);
   focus_changed(true);
   assert(s_step_timer);
+  time_t fresh = time(NULL);
+  assert(s_last_sync == fresh);
   elapse(EXPIRE_MS - 1);
   assert(!s_stale && s_step_timer);
   elapse(1);
   assert(s_stale && !s_step_timer && !on_tap);
+  assert(s_last_sync == fresh);
   focus_changed(false);
   focus_changed(true);
   assert(!s_step_timer && sends == 1);
   receive(0, true);
   assert(s_step_timer && !s_stale);
+  assert(s_last_sync == time(NULL) && s_last_sync > fresh);
   receive(0, false);
   assert(!s_step_timer && pet_lcd()[0][7]);
 }
@@ -246,10 +250,13 @@ static void automatic(void) {
 
 static void alerts(void) {
   settings_message(true, ALWAYS);
+  time_t sync = s_last_sync;
+  elapse(1000);
   receive(MOTION_STALE | MOTION_ATTENTION, true);
   assert(s_stale && !s_step_timer && !buzzes);
   receive(MOTION_PAUSED | MOTION_ATTENTION, true);
   assert(!s_step_timer && !buzzes);
+  assert(s_last_sync == sync);
   quiet_time = true;
   receive(MOTION_ATTENTION, true);
   assert(s_showingAttentionIcon && !buzzes);
@@ -268,6 +275,7 @@ static void alerts(void) {
   receive(MOTION_ATTENTION, true);
   assert(buzzes == 2);
   settings_message(false, ALWAYS);
+  assert(!s_last_sync);
   assert(!s_step_timer && !s_expiry && !on_tap && !s_showingAttentionIcon);
   int before = sends;
   receive(MOTION_ATTENTION, true);
