@@ -395,7 +395,7 @@ test('Living World keeps six weather bytes and only shows explicitly reported fo
     const sub = p.subscriptions[0].config;
     assert.equal(sub.category,'weather');
     assert.equal(sub.limit,1);
-    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset']);
+    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset','wind_speed']);
     for (const [i,[code,text,expected]] of cases.entries()) {
       p.request();
       const before = p.sent.length;
@@ -419,6 +419,38 @@ test('Living World keeps six weather bytes and only shows explicitly reported fo
     assert.equal(p.requests.length,cases.length+1);
     assert.equal(p.timers.length,0);
     assert.equal(p.store.size,1);
+  }
+});
+
+test('only current wind at the first location changes the two bits above the moon phase',()=>{
+  const cases=[
+    ['km/h',5.99,0],['km/h',6,1],['km/h',19.99,1],['km/h',20,2],['km/h',0,0],
+    ['m/s',1.6,0],['m/s',1.7,1],['m/s',5.5,1],['m/s',5.6,2],
+    ['mph',3.7,0],['mph',3.8,1],['mph',12.4,1],['mph',12.5,2],
+    ['knots',3.2,0],['knots',3.3,1],['knots',10.7,1],['knots',10.8,2],
+    [null,null,0],['km/h',-20,0],['km/h',Infinity,0],['km/h',NaN,0],
+    ['km/h','42',0],['km/h',null,0],['km/h',[42],0],['unknown',42,0],[undefined,42,0]
+  ];
+  for (const model of ['emery','gabbro']) {
+    const p=phone({...valid,Style:2,Weather:true},false,model);
+    p.ack();
+    const sub=p.subscriptions[0].config;
+    for (const [i,[unit,value,level]] of cases.entries()) {
+      if(i) p.request();
+      const properties={condition_code:{shortText:{text:'sun'}}};
+      if(unit!==null) properties.wind_speed={numericValue:{unit,value}};
+      sub.onData({instances:[{properties},{properties:{wind_speed:{numericValue:{unit:'km/h',value:36}}}}]});
+      assert.equal(p.requests.length,i+1);
+      assert.equal(p.sent.length,i+1,'wind waits for the existing sync');
+      p.requests[i].respond({motion:image});
+      const moon=p.config({type:'load'}).MoonPhase;
+      assert.ok(Number.isInteger(moon) && moon>=0 && moon<=7);
+      assert.deepEqual(p.sent.at(-1),{MotionData:image,WeatherData:[1,255,255,255,255,moon|(level<<3)]},
+        model+' '+value+' '+unit);
+      p.ack();
+    }
+    assert.equal(p.subscriptions.length,1);
+    assert.equal(p.timers.length,0);
   }
 });
 
@@ -469,20 +501,23 @@ test('forced scenes preserve solar times, clear stale readings and reject disabl
   const times=[rise&255,rise>>8,set&255,set>>8];
   const event={instances:[{properties:{
     condition_code:{shortText:{text:'heavy_rain'}},
+    wind_speed:{numericValue:{value:8,unit:'m/s'}},
     sunrise:{timestamp:{value:20400}}, sunset:{timestamp:{value:68400}}
   }}],validUntilMs:159999};
   sub.onData(event);
   const view=p.config({type:'load'});
   assert.deepEqual([view.WeatherCode,view.DetectedWeather,view.Sunrise,view.Sunset],[10,5,rise,set]);
   p.requests[0].respond({motion:image});
-  assert.deepEqual(p.sent.at(-1).WeatherData,[10,...times,view.MoonPhase]);
+  const windy=view.MoonPhase|(2<<3);
+  assert.deepEqual(p.sent.at(-1).WeatherData,[10,...times,windy]);
   p.ack();
   p.config({type:'look',Scene:0});
-  assert.deepEqual(p.sent.at(-1).WeatherData,[5,...times,view.MoonPhase]);
+  assert.deepEqual(p.sent.at(-1).WeatherData,[5,...times,windy]);
   p.ack();
   p.request();
   p.requests[1].respond({motion:image});
-  assert.deepEqual(p.sent.at(-1).WeatherData.slice(0,5),[0,255,255,255,255]);
+  const calm=[0,255,255,255,255,p.config({type:'load'}).MoonPhase];
+  assert.deepEqual(p.sent.at(-1).WeatherData,calm);
   p.ack();
   delete event.validUntilMs;
   sub.onData(event);
@@ -491,10 +526,13 @@ test('forced scenes preserve solar times, clear stale readings and reject disabl
   sub.onData(event);
   p.config({type:'look',Weather:false});
   assert.ok(p.subscriptions[0].stopped);
-  assert.deepEqual(p.sent.at(-1).WeatherData.slice(0,5),[0,255,255,255,255]);
+  assert.deepEqual(p.sent.at(-1).WeatherData,calm);
   p.ack();
   sub.onData(event);
   assert.equal(p.config({type:'load'}).DetectedWeather,0);
+  p.config({type:'look',Scene:9});
+  assert.deepEqual(p.sent.at(-1).WeatherData,[9,...calm.slice(1)]);
+  p.ack();
   assert.equal(p.subscriptions.length,1);
   assert.equal(p.requests.length,2);
   assert.equal(p.timers.length,0);

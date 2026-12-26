@@ -83,6 +83,23 @@ function conditionCode(p) {
   return basic;
 }
 
+// Only an explicit speed can move the trees. An absent unit, rain or a
+// manual storm scene cannot establish that the wind is blowing.
+function windLevel(prop) {
+  var sample = prop && prop.numericValue;
+  if (!sample || !Number.isFinite(sample.value) || sample.value <= 0) return 0;
+  var kmh = sample.value;
+  switch (sample.unit) {
+    case 'km/h': break;
+    case 'm/s': kmh *= 3.6; break;
+    case 'mph': kmh *= 1.609344; break;
+    case 'knots': kmh *= 1.852; break;
+    default: return 0;
+  }
+  if (!Number.isFinite(kmh)) return 0;
+  return kmh >= 20 ? 2 : kmh >= 6 ? 1 : 0;
+}
+
 // Weather stays on the phone and watch. Reuse the first Pebble weather
 // location. No GPS polling, web keys, independent timers or radio updates.
 function subscribeSky() {
@@ -99,7 +116,7 @@ function subscribeSky() {
   try {
     skySource = Pebble.subscribeToSource({
       category: 'weather', item: 'location', limit: 1,
-      properties: ['condition_code','condition','sunrise','sunset'],
+      properties: ['condition_code','condition','sunrise','sunset','wind_speed'],
       onData: function (event) {
         if (version !== skyVersion) return;
         sky = null;
@@ -115,7 +132,8 @@ function subscribeSky() {
         var rise = minute(p.sunrise), set = minute(p.sunset);
         var now = Date.now(), expires = now + 2 * 3600000;
         if (Number.isFinite(event.validUntilMs) && event.validUntilMs > 0) expires = Math.min(expires, event.validUntilMs);
-        sky = { at: now, until: expires, code: conditionCode(p), rise: rise, set: set };
+        sky = { at: now, until: expires, code: conditionCode(p), rise: rise, set: set,
+                wind: windLevel(p.wind_speed) };
       },
       onError: function () { if (version === skyVersion) sky = null; }
     });
@@ -124,7 +142,7 @@ function subscribeSky() {
 
 function currentSky() {
   var now = Date.now();
-  return sky && now >= sky.at && now < sky.until ? sky : {code:0, rise:65535, set:65535};
+  return sky && now >= sky.at && now < sky.until ? sky : {code:0, rise:65535, set:65535, wind:0};
 }
 
 function moonPhase() {
@@ -135,7 +153,9 @@ function moonPhase() {
 
 function weatherBytes() {
   var data = currentSky();
-  return [options.Scene || data.code, data.rise & 255, data.rise >> 8, data.set & 255, data.set >> 8, moonPhase()];
+  // Bits 0–2 are the moon phase, bits 3–4 carry wind in the same six bytes.
+  return [options.Scene || data.code, data.rise & 255, data.rise >> 8, data.set & 255, data.set >> 8,
+          moonPhase() | (data.wind << 3)];
 }
 
 // Standalone Clay callback. Re-enter the private ID when the destination changes.

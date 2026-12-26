@@ -167,7 +167,7 @@
     </label>
     <p id="movement"></p>
     <label class="row" id="climate">
-      <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Senza dati, il paesaggio segue l’ora.</small></span>
+      <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Gli alberi oscillano con vento da 6 km/h, più intensamente da 20 km/h. Senza dati restano fermi.</small></span>
       <input type="checkbox" role="switch" id="Weather">
     </label>
     <label class="row" id="sceneRow" hidden>Scena
@@ -464,7 +464,7 @@ function preview(look) {
   if (world) {
     const current=$('Scene').options[sampleSky.DetectedWeather];
     $('sceneHelp').textContent=look.Scene ?
-      'La scena scelta sostituisce il meteo fino a quando selezioni Automatica. Ora e stagione continuano a cambiare.' :
+      'La scena scelta cambia il cielo. Il vento segue sempre il meteo locale, se attivo.' :
       !look.Weather ? 'Il cielo segue ora e stagione. Puoi scegliere un meteo anche senza attivare la posizione.' :
       (sampleSky.DetectedWeather && current ? 'All’apertura della pagina il meteo indicava '+current.text.toLowerCase()+'. ' : '')+
       'Temporali e nebbia compaiono solo se il servizio meteo li segnala.';

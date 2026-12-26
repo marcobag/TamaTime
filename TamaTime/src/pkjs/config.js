@@ -67,7 +67,7 @@ module.exports = function (settings, modern, light) {
         },
         {type:'toggle',messageKey:'SecondLook',label:'Secondo sguardo',defaultValue:settings.SecondLook},
         {type:'toggle',messageKey:'Weather',label:'Meteo Pebble in Living World',defaultValue:settings.Weather,
-         description:'Usa il meteo, l’alba e il tramonto della prima località di Pebble con il permesso Posizione.'},
+         description:'Usa il meteo, l’alba e il tramonto della prima località di Pebble con il permesso Posizione. Gli alberi oscillano con vento da 6 km/h, più intensamente da 20 km/h.'},
         dialItem({
           key: 'Scene', label: 'Scena',
           choices: ['Automatica', 'Sereno', 'Poco nuvoloso', 'Coperto', 'Pioggia debole', 'Pioggia forte',

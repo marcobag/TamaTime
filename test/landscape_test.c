@@ -52,10 +52,11 @@ typedef struct { int cx, top, h, half; } Panel;
 static const Panel screens[]={{100,106,94,93},{100,89,110,100},{130,97,108,106},{130,80,123,119}};
 static bool lcd[16][32];
 
-static bool draw(Panel p, int month, int minute, uint8_t code, unsigned phase,
-                 bool asleep, bool valid, unsigned rise, unsigned set, Image *image) {
+static bool draw_weather(Panel p, int month, int minute, uint8_t code, unsigned phase,
+                         bool asleep, bool valid, unsigned rise, unsigned set,
+                         uint8_t moon_and_wind, Image *image) {
   struct tm now={.tm_mon=month-1,.tm_mday=15,.tm_hour=minute/60,.tm_min=minute%60};
-  uint8_t sky[]={code,rise&255,rise>>8,set&255,set>>8,4};
+  uint8_t sky[]={code,rise&255,rise>>8,set&255,set>>8,moon_and_wind};
   GContext ctx={.panel=GRect(p.cx-p.half,p.top,2*p.half,p.h),.image=image};
   assert(p.h<=MAX_H && 2*p.half<=MAX_W);
   if (image) memset(image,0,sizeof(*image));
@@ -63,6 +64,42 @@ static bool draw(Panel p, int month, int minute, uint8_t code, unsigned phase,
   assert(ctx.fills>0);
   if (ctx.fills>max_fills) max_fills=ctx.fills;
   return night;
+}
+
+static bool draw(Panel p, int month, int minute, uint8_t code, unsigned phase,
+                 bool asleep, bool valid, unsigned rise, unsigned set, Image *image) {
+  return draw_weather(p,month,minute,code,phase,asleep,valid,rise,set,4,image);
+}
+
+static void trees_in_wind(Panel p) {
+  static Image calm, actual, breeze, strong;
+  for (int month=1;month<=10;month+=3) {
+    // At midday the outer edge of the left crown is clear of passing
+    // particles. Even when the minute changes its neutral outline is fixed.
+    int y=p.h-42, width=month==1 ? 25 : 15;
+    draw(p,month,720,LW_CLEAR,0,false,true,360,1080,&calm);
+    for (unsigned phase=0;phase<32;++phase) {
+      draw_weather(p,month,720+phase,LW_CLEAR,phase,false,true,360,1080,phase&7,&actual);
+      assert(!memcmp(calm.pixel[y],actual.pixel[y],width*sizeof(GColor)));
+      draw_weather(p,month,720,LW_CLEAR,phase,false,false,360,1080,20,&actual);
+      assert(!memcmp(calm.pixel[y],actual.pixel[y],width*sizeof(GColor)));
+      draw_weather(p,month,720,LW_CLEAR,phase,false,true,360,1080,255,&actual);
+      assert(!memcmp(calm.pixel[y],actual.pixel[y],width*sizeof(GColor)));
+    }
+    draw_weather(p,month,720,LW_CLEAR,0,false,true,360,1080,12,&breeze);
+    draw_weather(p,month,720,LW_CLEAR,0,false,true,360,1080,20,&strong);
+    assert(memcmp(calm.pixel[y],breeze.pixel[y],width*sizeof(GColor)));
+    assert(memcmp(breeze.pixel[y],strong.pixel[y],width*sizeof(GColor)));
+    draw_weather(p,month,720,LW_CLEAR,16,false,true,360,1080,12,&actual);
+    assert(memcmp(breeze.pixel[y],actual.pixel[y],width*sizeof(GColor)));
+    // A manually selected storm does not imply wind. An old phone's
+    // moon-only value must be equivalent to an unrecognized wind code.
+    draw(p,month,720,LW_STORM,0,false,true,360,1080,&calm);
+    draw_weather(p,month,720,LW_STORM,0,false,true,360,1080,28,&actual);
+    assert(!memcmp(&calm,&actual,sizeof(calm)));
+    draw_weather(p,month,720,LW_STORM,0,false,true,360,1080,20,&strong);
+    assert(memcmp(&calm,&strong,sizeof(calm)));
+  }
 }
 
 static void daytime(Panel p, int month, uint8_t code, unsigned phase, Image *image) {
@@ -118,7 +155,10 @@ static void winter_evening(Panel p) {
       bool night=draw(p,12,19*60+8,code,2*i,false,code!=LW_LOCAL,360,1080,&frames[i]);
       assert(night);
       if (i) {
-        unsigned changed=edge_changes(p,&frames[i-1],&frames[i]);
+        // In calm skies clouds drift one pixel per hold. Measure their
+        // displacement over a full second without relying on moving trees.
+        unsigned span=code>=LW_PARTIAL && i>=2 ? 2 : 1;
+        unsigned changed=edge_changes(p,&frames[i-span],&frames[i]);
         if (changed>peak) peak=changed;
       }
       unsigned j=0;
@@ -204,6 +244,7 @@ int main(void) {
   memcpy(original,lcd,sizeof(lcd));
   for (unsigned i=0; i<sizeof(screens)/sizeof(*screens); ++i) {
     distinct(screens[i]);
+    trees_in_wind(screens[i]);
     winter_evening(screens[i]);
     shooting_star(screens[i]);
     check_daylight(screens[i]);

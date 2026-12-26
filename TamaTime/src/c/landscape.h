@@ -33,15 +33,14 @@ static void lw_cloud(GContext *ctx, int x, int y, int w, GColor top, GColor shad
   block(ctx,x+12,y-10,9,4,top);
 }
 
-static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snowy,unsigned phase) {
+static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snowy,int sway) {
   GColor bark=night ? GColorBlack : GColorFromHEX(0x550055);
   block(ctx,x-2,base-22,5,23,bark);
   if (season==LW_WINTER) {
     // The trunk stays rooted. The flexible top follows the wind first.
-    int gust=lw_wave(phase);
     for (int i=0;i<4;i++) {
       int r=3+3*i,y=base-34+i*6;
-      int left=x-r+gust*(3-i)/7;
+      int left=x-r+sway*(3-i)/3;
       block(ctx,left,y,2*r+1,7,night?GColorBlack:GColorFromHEX(0x005555));
       block(ctx,left,y,r+3,3,snowy?GColorWhite:night?GColorFromHEX(0x0055AA):GColorFromHEX(0x55AAAA));
     }
@@ -52,7 +51,6 @@ static void lw_tree(GContext *ctx,int x,int base,int season,bool night,bool snow
   GColor mid=spring ? GColorFromHEX(0xFF55AA) : fall ? GColorFromHEX(0xFF5500) : GColorFromHEX(0x00AA55);
   GColor bright=spring ? GColorFromHEX(0xFFAAAA) : fall ? GColorFromHEX(0xFFAA00) : GColorFromHEX(0xAAFF55);
   if(night) { bright=mid; mid=deep; deep=GColorBlack; }
-  int sway=lw_wave(phase)/7;
   block(ctx,x-7,base-16,16,6,deep);
   block(ctx,x-13,base-24,27,11,deep);
   block(ctx,x-12,base-25,24,9,mid);
@@ -146,7 +144,10 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
   if(h<58) return night;
   QuietValley quiet=lw_edges(lcd,cx,half,h);
   unsigned frame=(phase+(unsigned)m*3u)&255;
-  int wind=lw_wave(frame/2);
+  // Older phones only supplied the moon phase. Reserved values mean calm.
+  // Use the playback phase alone so the minute tick cannot move a tree.
+  unsigned wind=valid && !sleeping && weather[5]<24 ? weather[5]>>3 : 0;
+  int drift=lw_wave(frame/2);
   GColor pale=night?GColorFromHEX(0xAAAAFF):GColorWhite;
   GColor mist=night?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAFFFF);
   if(night && !fog && !storm) {
@@ -177,13 +178,13 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
     GColor shade=storm?GColorFromHEX(0x550055):heavy?GColorFromHEX(0x555555):
       night?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAFFFF);
     if(night) light=storm?GColorFromHEX(0x5555AA):GColorFromHEX(0xAAAAFF);
-    lw_cloud(ctx,x+12+wind,top+15,heavy?52:38,light,shade);
-    lw_cloud(ctx,x+w-49+wind,top+21,37,light,shade);
-    if(code>=LW_CLOUD) lw_cloud(ctx,cx-37+wind,top+12,45,light,shade);
-    if(heavy) lw_cloud(ctx,x+w-81+wind,top+12,48,light,shade);
+    lw_cloud(ctx,x+12+drift,top+15,heavy?52:38,light,shade);
+    lw_cloud(ctx,x+w-49+drift,top+21,37,light,shade);
+    if(code>=LW_CLOUD) lw_cloud(ctx,cx-37+drift,top+12,45,light,shade);
+    if(heavy) lw_cloud(ctx,x+w-81+drift,top+12,48,light,shade);
   } else if(!night && !fog) {
     // Two small birds bank in opposite phases near the quieter horizon.
-    int px=(m<(rise+set)/2 ? x+w-43 : x+30)+wind;
+    int px=(m<(rise+set)/2 ? x+w-43 : x+30)+drift;
     for(int i=0;i<2;i++) {
       int bx=px+14*i,by=top+19-i*6,dy=((frame/2+i)&1)?-2:1;
       if(bx-5<quiet.right && bx+6>quiet.left) continue;
@@ -216,7 +217,9 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
   block(ctx,x+7,base-3,w-14,3,turf);
   for(int side=-1;side<=1;side+=2) {
     int tx=cx+side*(half-19);
-    lw_tree(ctx,tx,base-9,season,night,snow,frame+(side>0?4:0));
+    int gust=wind ? lw_wave(phase+(side>0?4:0)) : 0;
+    int sway=wind==2 ? gust*(winter?3:2)/7 : gust/5;
+    lw_tree(ctx,tx,base-9,season,night,snow,sway);
     if(!winter && !snow && !fog) {
       for(int i=0;i<3;i++) {
         int px=tx-side*(12+10*i);

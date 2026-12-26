@@ -5,9 +5,9 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.2
+## Beeplet 5.3
 
-If you already use 5.0 or 5.1, update just the **Beeplet** watchface. Keep Beeplet
+If you already use 5.0 through 5.2, update just the **Beeplet** watchface. Keep Beeplet
 Care 5.0 installed. The watchface UUID, profile, AppMessage keys, network
 permissions and plugin contract stay the same. Existing weather and scene
 settings carry over. The default **Scena** setting is **Automatica**.
@@ -101,7 +101,16 @@ provider's current condition for explicit thunderstorm and fog descriptions
 in English and Italian. Some providers only supply the standard codes. Heavy
 rain alone stays heavy rain. Missing weather never causes falling snow in
 December. Mountain tops can still be white. Bytes 1–4 remain local sunrise
-and sunset minutes, little endian, and byte 5 holds the estimated moon phase.
+and sunset minutes, little endian. In byte 5, bits 0–2 hold the estimated
+moon phase and bits 3–4 carry the wind level (0, 1 or 2). Older packets
+have zero wind bits. No new message or sensor is needed.
+
+Trees in every season use the first location's current `wind_speed.numericValue`
+from the same weather subscription. The phone converts m/s, km/h, mph or knots
+to km/h. Trees are still below 6 km/h, sway gently from 6 km/h and bend further
+from 20 km/h. These are visual thresholds. Missing, invalid, expired or disabled
+wind readings keep the trees still. A manual scene changes the sky only.
+Wind changes reach the watch on the next normal update.
 
 Scenery advances only on existing LCD playback callbacks, using elapsed pose
 durations quantized to 250 ms. At rest the sky changes with the minute. At
@@ -118,8 +127,7 @@ particles. A lightning bolt pulses only at its tip.
 
 On clear nights, including nights without a weather report, two stars change
 size in turn. A shooting star passes every eight seconds of playback when
-there is room beside the pet. The tips of the fir trees sway in winter, even
-on overcast nights. To check for motion select **Sempre** and **Sereno** with
+there is room beside the pet. To check for motion select **Sempre** and **Sereno** with
 an awake, moving pet, then return **Scena** to **Automatica** for live weather.
 
 ## Preferences on all platforms
@@ -206,7 +214,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.2 keeps the watchface UUID and settings key from versions 2 to 5.1. **Storico batteria**
+Beeplet 5.3 keeps the watchface UUID and settings key from versions 2 to 5.2. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
