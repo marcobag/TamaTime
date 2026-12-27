@@ -310,6 +310,7 @@ static void compact_settings(void) {
   prefs->value->uint32=bits;
   prv_inbox_received_handler(&it,NULL);
   assert(time_units==SECOND_UNIT && !s_time_on_big_screen);
+  assert(persist_read_bool(USE_SECONDS_KEY));
   assert(!s_prefs.leading_zero && s_prefs.english && s_prefs.date==6 && s_prefs.battery==3);
   assert(!dial_24h(s_prefs,true) && s_prefs.low_power);
   power(20,false,false);
@@ -321,6 +322,10 @@ static void compact_settings(void) {
   prv_inbox_received_handler(&it,NULL);
   assert(s_time_on_big_screen && pet_lcd()[0][7] && s_has_image);
   assert((uint32_t)persist_read_int(DIAL_KEY)==bits && sends==before);
+  option(&it,MESSAGE_KEY_UseSeconds,0);
+  prv_inbox_received_handler(&it,NULL);
+  assert(!s_seconds_requested && time_units==MINUTE_UNIT && !persist_read_bool(USE_SECONDS_KEY));
+  assert(sends==before);
   settings_message(false,STILL);
 }
 
@@ -337,6 +342,45 @@ static uint8_t *sitter_packet(DictionaryIterator *it, bool walking, uint16_t min
   c[11] = (uint8_t)minutes;
   c[12] = (uint8_t)(minutes >> 8);
   return c;
+}
+
+static void seconds_recovery(void) {
+  settings_message(true,STILL);
+  DictionaryIterator it={0};
+  option(&it,MESSAGE_KEY_Configured,1);
+  option(&it,MESSAGE_KEY_UseSeconds,1);
+  const int before=sends, vibrations=buzzes;
+  prv_inbox_received_handler(&it,NULL);
+  assert(s_first_second && time_units==SECOND_UNIT);
+  tick_handler(NULL,0); // Subscription callback is not proof of a ticking clock.
+  assert(s_first_second);
+  tick_handler(NULL,SECOND_UNIT);
+  assert(!s_first_second);
+  prv_inbox_received_handler(&it,NULL);
+  assert(!s_first_second); // Same preference must never rearm the guard.
+  option(&it,MESSAGE_KEY_UseSeconds,0);
+  prv_inbox_received_handler(&it,NULL);
+  assert(!s_first_second && time_units==MINUTE_UNIT);
+  option(&it,MESSAGE_KEY_UseSeconds,1);
+  prv_inbox_received_handler(&it,NULL);
+  elapse(4250);
+  assert(s_first_second && s_recovery_left==56);
+  tick_handler(NULL,SECOND_UNIT);
+  assert(!s_first_second && sends==before && buzzes==vibrations);
+  power(15,false,false);
+  assert(!s_first_second && time_units==MINUTE_UNIT);
+  power(80,false,false);
+  assert(s_first_second && time_units==SECOND_UNIT);
+  focus_changed(false);
+  assert(!s_first_second);
+  focus_changed(true);
+  power(15,false,false);
+  power(80,false,false);
+  elapse(61000);
+  assert(!s_first_second && s_recovery_left==0 && sends==before && buzzes==vibrations);
+  option(&it,MESSAGE_KEY_UseSeconds,0);
+  prv_inbox_received_handler(&it,NULL);
+  settings_message(false,STILL);
 }
 
 static void sitter_receipts(void) {
@@ -485,7 +529,9 @@ static void sitter_guards(void) {
 int main(void) {
   // Cold start with a saved configuration, even if JSReady never arrives.
   persist_write_bool(CONFIGURED_KEY, true);
+  persist_write_bool(32, true); // 5.5 footer seconds must stay retired even offline.
   init();
+  assert(!s_seconds_requested && time_units==MINUTE_UNIT);
   assert(s_stale && !sends);
   elapse(60000);
   tick_handler(NULL, MINUTE_UNIT);
@@ -500,6 +546,7 @@ int main(void) {
   automatic();
   alerts();
   compact_settings();
+  seconds_recovery();
   sitter_receipts();
   sitter_shift();
   sitter_guards();

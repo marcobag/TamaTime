@@ -80,6 +80,7 @@ module.exports = function (settings, modern, light) {
         },
         {
           type: 'toggle', messageKey: 'UseSeconds', label: 'Mostra i secondi',
+          description: 'Due cifre piccole a destra dei minuti. Il display si aggiorna ogni secondo.',
           defaultValue: settings.UseSeconds
         }
       ]

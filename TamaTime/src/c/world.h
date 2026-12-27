@@ -116,7 +116,7 @@ static void care_notice(GContext *ctx,int cx,int y,uint8_t code,int second) {
 }
 
 static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,bool paused,
-                         bool attention,bool seconds,bool clock24,const struct tm *tm,bool peek) {
+                         bool attention,const struct tm *tm,bool peek) {
   bool valid = s_detail[0] == 1;
   int flags=valid?s_detail[5]:0;
   int need=valid?s_detail[6]:0;
@@ -128,9 +128,9 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   char text[24];
   const char *msg = NULL;
   GColor ink = dial_accent();
-  if (!configured) msg=seconds || !clock24 ? "DA PEBBLE" : "DAL TELEFONO";
+  if (!configured) msg="DAL TELEFONO";
   else if (stale || (flags&128)) {
-    offline_line(text,sizeof(text),tm,seconds || !clock24);
+    offline_line(text,sizeof(text),tm);
     msg=s_prefs.disconnect==0 ? text : "";
   }
   else if (paused || (flags&8)) msg="PAUSA";
@@ -158,21 +158,11 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   } else if (!valid || s_detail[1]>4 || s_detail[2]>4) msg="BEEPLET";
   if (configured && !peek && !shift && s_prefs.info==3 && !stale && !(flags&128)) msg="";
   if (stale || attention || need || (flags&128)) ink=GColorFromHEX(0xFFAA00);
-  bool tail=seconds || !clock24;
-  int width=tail?106:144, left=cx-(tail?78:72);
-  if (receipt) care_notice(ctx,left+width/2,y,notice,tm->tm_sec);
-  else if (msg) label(ctx,msg,ink,GRect(left,y,width,24),GTextAlignmentCenter);
+  if (receipt) care_notice(ctx,cx,y,notice,tm->tm_sec);
+  else if (msg) label(ctx,msg,ink,GRect(cx-72,y,144,24),GTextAlignmentCenter);
   else {
-    int x=left+width/2;
-    hearts(ctx,x-53,y+9,s_detail[1],GColorFromHEX(0xFFFF55),GColorDarkGray);
-    hearts(ctx,x+4,y+9,s_detail[2],GColorFromHEX(0xFF55AA),GColorDarkGray);
-  }
-  if (tail) {
-    const char *period=clock24?"":tm->tm_hour<12?"AM":"PM";
-    if (clock24) snprintf(text,sizeof(text),":%02d",tm->tm_sec);
-    else if (seconds) snprintf(text,sizeof(text),"%02d %s",tm->tm_sec,period);
-    else snprintf(text,sizeof(text),"%s",period);
-    label(ctx,text,GColorWhite,GRect(cx+32,y,43,24),GTextAlignmentRight);
+    hearts(ctx,cx-53,y+9,s_detail[1],GColorFromHEX(0xFFFF55),GColorDarkGray);
+    hearts(ctx,cx+4,y+9,s_detail[2],GColorFromHEX(0xFF55AA),GColorDarkGray);
   }
 }
 #endif

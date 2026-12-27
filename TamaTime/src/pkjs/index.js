@@ -234,7 +234,12 @@ function clean(input) {
 
 function loadOptions() {
   try {
-    return clean(JSON.parse(localStorage.getItem(SETTINGS)) || {});
+    var saved = JSON.parse(localStorage.getItem(SETTINGS)) || {};
+    var profile = clean(saved);
+    // A pre-5.6 opt-in was for the footer. Start the new clock layout
+    // with seconds off and defer migration until the next normal save.
+    if (saved.SecondsLayout !== 'inline') profile.UseSeconds = false;
+    return profile;
   } catch (e) {
     return clean({});
   }
@@ -527,7 +532,7 @@ function persistSettings(next) {
   var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
   next.ConnectionEpoch = changed ? Math.max(Date.now(),options.ConnectionEpoch+1) : options.ConnectionEpoch;
   if (changed && options.APIServerUrl) next.Dashboard=false;
-  localStorage.setItem(SETTINGS, JSON.stringify(next));
+  localStorage.setItem(SETTINGS, JSON.stringify(Object.assign({SecondsLayout:'inline'}, next)));
   if (changed || !next.Dashboard) {
     try {
       localStorage.removeItem(CONTEXT);

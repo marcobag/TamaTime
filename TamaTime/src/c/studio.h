@@ -15,21 +15,6 @@ static void label(GContext *ctx, const char *text, GColor ink, GRect box, GTextA
 
 #include "dial_layout.h"
 
-static void modern_clock(GContext *ctx, const struct tm *tm, int cx, int y, int cw, int ch,
-                         bool clock24, GColor mint) {
-  const int hour = clock24 ? tm->tm_hour : ((tm->tm_hour+11)%12)+1;
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  int dial_x=cx-(hour<10 && !s_prefs.leading_zero ? 7*cw/2 : 0);
-  if (hour>=10 || s_prefs.leading_zero) numeral(ctx,hour/10,dial_x-15*cw,y,cw,ch);
-  numeral(ctx,hour%10,dial_x-8*cw,y,cw,ch);
-  numeral(ctx,tm->tm_min/10,dial_x+2*cw,y,cw,ch);
-  numeral(ctx,tm->tm_min%10,dial_x+9*cw,y,cw,ch);
-  graphics_context_set_fill_color(ctx, mint);
-  for (int i=0; i<2; ++i)
-    graphics_fill_rect(ctx, GRect(dial_x-cw+1,y+(2+4*i)*ch,2*cw-2,2*ch-1), 2, GCornersAll);
-
-}
-
 static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd[16][32],
                         BatteryChargeState p, int mode, bool large, bool seconds,
                         bool configured, bool stale, bool attention, bool paused, bool has_image) {
@@ -46,7 +31,7 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   graphics_context_set_fill_color(ctx,GColorBlack);
   graphics_fill_rect(ctx,view,0,GCornerNone);
   if (g.header>=0) dial_header(ctx,cx,top+g.header,g.inset,tm,p,configured,stale,mint,strips);
-  if (g.sy) modern_clock(ctx,tm,cx,top+g.clock_y,g.sx,g.sy,clock24,mint);
+  if (g.sy) dial_clock(ctx,tm,cx,top+g.clock_y,g.sx,g.sy,clock24,s_prefs.leading_zero,seconds,mint);
   if (!g.scale) return;
   const int py=top+g.panel_y, ph=g.height;
   const bool detail=peek && !world && ph>=60;
@@ -70,6 +55,6 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
     lcd_draw_cells(ctx,lcd,cx-16*g.scale,top+g.lcd_y,g.scale,world,night);
   }
   if (g.footer>=0)
-    status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,seconds,clock24,tm,strips);
+    status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,tm,strips);
 }
 #endif

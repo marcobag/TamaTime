@@ -21,7 +21,7 @@ enum { MESSAGE_KEY_JSReady, MESSAGE_KEY_Configured, MESSAGE_KEY_MotionData,
 
 // Timers are one-shot. Callbacks run at their deadline and can re-arm themselves.
 typedef struct { unsigned due; void (*callback)(void *); void *data; } AppTimer;
-enum { TIMER_SLOTS = 4 }; // motion, state expiry, care notice and wrist peek
+enum { TIMER_SLOTS = 5 }; // motion, state expiry, care notice, wrist peek and first second
 static AppTimer timers[TIMER_SLOTS];
 static unsigned now_ms = 86400000;
 #define time(ptr) ((time_t)(now_ms / 1000))

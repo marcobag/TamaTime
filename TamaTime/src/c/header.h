@@ -100,13 +100,13 @@ static void dial_header(GContext *ctx, int cx, int y, int inset, const struct tm
   }
 }
 
-static void offline_line(char *text, size_t size, const struct tm *tm, bool compact) {
+static void offline_line(char *text, size_t size, const struct tm *tm) {
   snprintf(text,size,"OFFLINE");
   time_t now=time(NULL);
   if (s_last_sync && now>=s_last_sync) {
     const struct tm *last=localtime(&s_last_sync);
     if (last && last->tm_year==tm->tm_year && last->tm_yday==tm->tm_yday) {
-      snprintf(text,size,"%s %02d:%02d",compact?"OFF":"OFFLINE",last->tm_hour,last->tm_min);
+      snprintf(text,size,"OFFLINE %02d:%02d",last->tm_hour,last->tm_min);
     }
   }
 }

@@ -111,27 +111,16 @@ static void compact_update(Layer *layer, GContext *ctx) {
   const bool h24 = dial_24h(s_prefs,clock_is_24h_style());
   const bool seconds = time_units == SECOND_UNIT;
   const bool active = sitter_active();
-  const int hour = h24 ? tm.tm_hour : (tm.tm_hour+11)%12+1;
   const char *status = !s_configured || !s_has_image ? "" : s_stale ? "OFFLINE" :
     (s_motion.flags & MOTION_PAUSED) ? "PAUSA" : s_showingAttentionIcon ? "TI CERCA" : "";
-  bool footer = *status || seconds || !h24;
+  const bool footer = *status!=0;
 
   graphics_context_set_fill_color(ctx,GColorBlack);
   graphics_fill_rect(ctx,GRect(0,0,2*cx,round?180:168),0,GCornerNone);
   compact_header(ctx,cx,round,&tm,accent,active);
 
-  // Keep the 120 px clock clear of the upper curve and entirely separate
-  // from the actual LCD even when seconds and AM/PM are both requested.
   const int y = round ? 34 : 26, ch = large ? 4 : 5;
-  graphics_context_set_fill_color(ctx,GColorWhite);
-  int dial = cx - (hour<10 && !s_prefs.leading_zero ? 14 : 0);
-  if (hour>=10 || s_prefs.leading_zero) numeral(ctx,hour/10,dial-60,y,4,ch);
-  numeral(ctx,hour%10,dial-32,y,4,ch);
-  numeral(ctx,tm.tm_min/10,dial+8,y,4,ch);
-  numeral(ctx,tm.tm_min%10,dial+36,y,4,ch);
-  graphics_context_set_fill_color(ctx,accent);
-  for (int i=0; i<2; ++i)
-    graphics_fill_rect(ctx,GRect(dial-3,y+(2+4*i)*ch,6,2*ch-1),1,GCornersAll);
+  dial_clock(ctx,&tm,cx,y,4,ch,h24,s_prefs.leading_zero,seconds,accent);
 
   // The full 32x16 LCD fits inside the 180 px circle at scale 4, including
   // the bottom corners. Rectangular models give unused footer space to it.
@@ -150,29 +139,14 @@ static void compact_update(Layer *layer, GContext *ctx) {
     lcd_draw_runs(ctx,pet_lcd(),cx-16*scale,mid-8*scale,scale,false);
   }
 
-  // Reuse the free margin below the LCD. Never resize or move the pet when
-  // the sitter starts or ends. Chalk has room for only one clock suffix here.
-  const bool hearts=active && s_has_image && !*status && !s_detail[6] && s_prefs.info<2 &&
-    s_detail[1]<=4 && s_detail[2]<=4 && !(round && seconds && !h24);
-  const int extra=hearts && footer ? (round ? 26 : seconds && !h24 ? 56 : 34) : 0;
-  if (hearts) compact_hearts(ctx,cx-34-extra/2,round ? 156 : 154,!round && !footer);
+  // Only an actual alert needs to reserve the bottom line of the display.
+  if (active && s_has_image && !footer && !s_detail[6] && s_prefs.info<2 &&
+      s_detail[1]<=4 && s_detail[2]<=4)
+    compact_hearts(ctx,cx-34,round ? 156 : 154,!round);
   if (footer) {
-    const char *period = h24 ? "" : tm.tm_hour < 12 ? "AM" : "PM";
-    char line[24], tail[12];
-    if (seconds) snprintf(tail,sizeof(tail),":%02d%s%s",tm.tm_sec,h24?"":" ",period);
-    else snprintf(tail,sizeof(tail),"%s",period);
-    bool tight = round && *status && *tail;
-    if (tight) {
-      // Only 80 px remain at the bottom of the 180 px circle.
-      if (s_stale) status="OFF";
-      else if (!(s_motion.flags & MOTION_PAUSED)) status="CHIAMA";
-    }
-    snprintf(line,sizeof(line),"%s%s%s",status,*status && *tail ? "  " : "",tail);
-    GRect box=extra ? GRect(cx+34-extra/2+4,round?150:143,extra-4,23) :
-                      GRect(cx-(round?47:69),round?(tight?150:147):143,round?94:138,23);
     graphics_context_set_text_color(ctx,GColorWhite);
-    graphics_draw_text(ctx,line,fonts_get_system_font(tight || (round && hearts) ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD),
-                       box,
+    graphics_draw_text(ctx,status,fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(cx-(round?47:69),round?147:143,round?94:138,23),
                        GTextOverflowModeTrailingEllipsis,GTextAlignmentCenter,NULL);
   }
 }

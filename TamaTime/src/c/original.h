@@ -5,31 +5,6 @@
 #include "lcd_symbols.h"
 #include "plates.h"
 
-// One cached plate per size, no shell behind the time or the live LCD.
-static void original_clock(GContext *ctx, int cx, int top, const struct tm *tm,
-                           const OriginalLayout *layout) {
-  const bool h24 = dial_24h(s_prefs, clock_is_24h_style());
-  const bool seconds = time_units == SECOND_UNIT;
-  int sx = (seconds || !h24) ? 5 : layout->sx;
-  int sy = layout->sy, y = top + layout->clock_y;
-  int center = cx - (seconds || !h24 ? 15 : 0);
-  modern_clock(ctx, tm, center, y, sx, sy, h24, GColorFromHEX(0xFFFFAA));
-  if (seconds || !h24) {
-    int hour = h24 ? tm->tm_hour : ((tm->tm_hour+11)%12)+1;
-    int x = center+15*sx+3 - (hour<10 && !s_prefs.leading_zero ? 7*sx/2 : 0);
-    int middle = y+5*sy-13;
-    if (seconds) {
-      char value[5];
-      snprintf(value,sizeof(value),"%02d",tm->tm_sec);
-      label(ctx,value,GColorWhite,GRect(x,middle-(h24?0:9),27,22),GTextAlignmentCenter);
-    }
-    if (!h24) {
-      label(ctx,tm->tm_hour<12?"AM":"PM",GColorWhite,
-            GRect(x,middle+(seconds?9:0),27,22),GTextAlignmentCenter);
-    }
-  }
-}
-
 static void original_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd[16][32]) {
   const bool round=view.size.w==260;
   const OriginalLayout *g=&original_layout[2*round+s_swap];
@@ -40,7 +15,8 @@ static void original_draw(GContext *ctx, GRect view, const struct tm *tm, bool l
   const bool stale=s_stale || (s_detail[0] && (s_detail[5]&128));
   dial_header(ctx,cx,view.origin.y+(round?15:-2),round?72:89,tm,s_power,
               s_configured,stale,GColorFromHEX(0xFFFFAA),false);
-  original_clock(ctx,cx,view.origin.y,tm,g);
+  dial_clock(ctx,tm,cx,view.origin.y+g->clock_y,g->sx,g->sy,dial_24h(s_prefs,clock_is_24h_style()),
+             s_prefs.leading_zero,time_units==SECOND_UNIT,GColorFromHEX(0xFFFFAA));
   uint8_t active=s_configured && s_has_image ?
     beeplet_indicators(s_detail,s_showingAttentionIcon,stale,paused,peek) : 0;
   for (int i=0; i<8; ++i) {
@@ -61,7 +37,7 @@ static void original_draw(GContext *ctx, GRect view, const struct tm *tm, bool l
   }
   if (s_configured && s_has_image && (stale ? s_prefs.disconnect==0 : paused)) {
     char warning[24]="PAUSA";
-    if (stale) offline_line(warning,sizeof(warning),tm,false);
+    if (stale) offline_line(warning,sizeof(warning),tm);
     // Replace the entire lower row, including the outermost marks.
     block(ctx,cx-2*g->pitch,cy+offset-13,4*g->pitch,26,GColorBlack);
     label(ctx,warning,GColorWhite,GRect(cx-67,cy+offset-13,134,24),GTextAlignmentCenter);

@@ -7,7 +7,9 @@
 #define VRAM_SIZE 77
 #define BYTES_PER_LINE 32
 #define BITS_PER_BYTE 8
-enum { USE_SECONDS_KEY = 32, TIME_ON_BIG_SCREEN_KEY, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY, LOOK_KEY, DIAL_KEY };
+// Keep the other persisted keys stable. The old footer preference (32)
+// must not turn on the new seconds column before the phone reconnects.
+enum { TIME_ON_BIG_SCREEN_KEY = 33, CONFIGURED_KEY, MOTION_MODE_KEY, ALERT_KEY, STUDIO_KEY, LOOK_KEY, DIAL_KEY, USE_SECONDS_KEY };
 enum { ON_GESTURE, ALWAYS, STILL, ON_LIGHT, AUTO };
 enum { GLANCE_MS = 4000, EXPIRE_MS = 125000 };
 
@@ -20,6 +22,8 @@ static bool s_time_on_big_screen = true;
 static bool s_screen_buffer[LCD_HEIGHT][LCD_WIDTH];
 static Motion s_motion;
 static AppTimer *s_step_timer, *s_expiry;
+static AppTimer *s_first_second;
+static uint8_t s_recovery_left;
 static uint8_t s_mode, s_index;
 static uint16_t s_glance_ms;
 static bool s_stale, s_low, s_listening;
@@ -83,6 +87,7 @@ static void refresh_status(void) {
 static void requestStateFromServer(void);
 static void refresh_clock(void);
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed);
+static void recover_seconds(void *data);
 
 // Every platform now draws the clock directly. Changing the pet size never
 // copies or overwrites the LCD and only one 32x16 framebuffer is needed.
@@ -109,9 +114,16 @@ static TimeUnits effective_tick(void) {
 static void update_tick(void) {
   TimeUnits next=effective_tick();
   if (next==time_units) return;
-  tick_timer_service_unsubscribe();
+  cancel_timer(&s_first_second);
   time_units=next;
   tick_timer_service_subscribe(next,tick_handler);
+  if (next==SECOND_UNIT && s_focused) {
+    // A wall-clock correction concurrent with this switch can leave the
+    // watch on minute delivery until the next boundary. Normally the first
+    // real second cancels this one-shot before it ever wakes the watch.
+    s_recovery_left=60;
+    s_first_second=app_timer_register(1250,recover_seconds,NULL);
+  }
 }
 
 #ifdef HAS_STUDIO
@@ -223,6 +235,20 @@ static bool playable(void) {
   if (sleep_enabled()) return true;
 #endif
   return s_motion.count!=0;
+}
+
+static void recover_seconds(void *data) {
+  (void)data;
+  s_first_second=NULL;
+  if (time_units!=SECOND_UNIT || !s_focused) return;
+  // Only bridge the missing display updates, for at most a minute. Do not
+  // synthesize clock events, requests, pet steps or hourly signals.
+#ifdef HAS_STUDIO
+  if (sleep_playing()) step_sleep();
+#endif
+  refresh_status();
+  if (--s_recovery_left)
+    s_first_second=app_timer_register(1000,recover_seconds,NULL);
 }
 
 static void advance(void *data) {
@@ -355,6 +381,7 @@ static void focus_changed(bool focused) {
 #endif
   if (!focused) {
     cancel_timer(&s_detail_timer);
+    cancel_timer(&s_first_second);
     sitter_dismiss();
     suspend_playback();
   }
@@ -649,6 +676,7 @@ static void refresh_clock(void) {
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+  if (s_first_second && (units_changed&SECOND_UNIT)) cancel_timer(&s_first_second);
 #ifdef HAS_STUDIO
   if (time_units==SECOND_UNIT) step_sleep();
   if (s_prefs.hourly && tick_time->tm_min==0 && s_prev_minute==59 &&
@@ -801,6 +829,7 @@ static void init(void) {
 
 static void deinit(void) {
   suspend_playback();
+  cancel_timer(&s_first_second);
   cancel_timer(&s_expiry);
   s_focused = false;
 #ifdef HAS_STUDIO

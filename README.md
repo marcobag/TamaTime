@@ -7,13 +7,20 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.5
+## Beeplet 5.6
 
-If you already use 5.0 through 5.4, update the **Beeplet** watchface in place.
+If you already use 5.0 through 5.5, update the **Beeplet** watchface in place.
 Beeplet Care 5.0 still works. Care 5.4 updates the creator name in the package.
 The watchface UUID, profile, AppMessage keys, network
 permissions and plugin contract stay the same. Existing weather and scene
 settings carry over. The default **Scena** setting is **Automatica**.
+
+Seconds start off on both a new install and the first upgrade from 5.5
+or earlier, including before the phone reconnects. To enable them, turn on
+**Mostra i secondi** in the watchface settings. The choice persists across
+restarts. The switch now controls two smaller digits immediately to the
+right of the minutes on all seven platforms. In 12-hour mode AM or PM
+shares that column. The pet's status stays centered below the LCD.
 
 For a new installation, install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
 the watchface once. Its bundled phone plugin runs when requested, including
@@ -101,6 +108,8 @@ run uses one fill. Living World draws the landscape first and adds a one-pixel
 outline around the lit shape. The LCD becomes white with a black border at
 night. There are no extra scene timers or network requests. Reduced-height
 views on Time 2 and Round 2 reserve space for the time before showing details.
+If a system overlay leaves only ten pixels of height for the clock, the
+12-hour display prioritizes AM or PM and temporarily hides seconds.
 
 ## Living World on Time 2 and Round 2
 
@@ -186,6 +195,12 @@ the server's walk-step counter.
 - Energy saving can suspend the second tick at 20% or less while unplugged.
   It automatically restores the configured tick after charging. This is
   independent of local motion playback.
+- The face uses Pebble's [TickTimerService](https://developer.repebble.com/docs/c/Foundation/Event_Service/TickTimerService/).
+  In emulator tests a clock correction immediately before enabling seconds
+  could delay the first tick. If no real second arrives within 1.25 seconds,
+  a temporary display refresh covers the gap for at most 60 seconds. It stops
+  on the first second tick, on loss of focus or when seconds are disabled.
+  This recovery never requests a sync.
 
 ## Additional preferences on Time 2 and Round 2
 
@@ -251,8 +266,8 @@ A visible change in activity, sleep, takeover, pause or insufficient history
 can result in a still at the next sync. Allow a full sync after returning
 from the game. An offline message or disconnected phone icon can indicate expired data.
 The last picture remains when updates stop for 125 seconds. Originale, Studio and
-Living World can show the last valid sync time beside OFFLINE (OFF on compact
-layouts) if it was received today in this session. The time is kept in RAM.
+Living World can show the last valid sync time beside OFFLINE if it was
+received today in this session. The time is kept in RAM.
 The attention
 vibration follows the server flag and respects Quiet Time where supported.
 No animation step can generate a vibration.
@@ -260,7 +275,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.5 keeps the watchface UUID and settings key from versions 2 to 5.4. **Storico batteria**
+Beeplet 5.6 keeps the watchface UUID and phone profile key from versions 2 to 5.5. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -313,6 +328,8 @@ cc -std=c99 -Wall -Wextra -Werror -pedantic test/sleep_test.c TamaTime/src/c/mot
 /tmp/beeplet-sleep
 cc -std=c99 -Wall -Wextra -Werror test/dial_layout_test.c -o /tmp/beeplet-layout
 /tmp/beeplet-layout
+cc -std=c99 -Wall -Wextra -Werror -pedantic test/clock_test.c -o /tmp/beeplet-clock
+/tmp/beeplet-clock
 cc -std=c99 -Wall -Wextra -Werror test/indicators_test.c -o /tmp/beeplet-indicators
 /tmp/beeplet-indicators
 cc -std=c99 -Wall -Wextra -Werror test/dial_prefs_test.c -o /tmp/beeplet-prefs

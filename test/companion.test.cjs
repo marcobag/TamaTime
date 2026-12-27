@@ -131,6 +131,42 @@ test('new install starts in wrist mode, no request before setup, Clay choices pe
   }
 });
 
+test('5.6 starts with seconds off and remembers the new opt-in through live settings and Clay', () => {
+  const legacy = {...valid, UseSeconds:true, Style:2, Weather:true, MotionMode:1,
+    SwapScreens:true, Dashboard:true, PowerHistory:false, ConnectionEpoch:123, LowPower:true};
+  for (const model of ['emery','gabbro','flint','basalt','chalk','diorite','aplite']) {
+    const p = phone(legacy, false, model);
+    assert.equal(p.sent[0].UseSeconds, 0);
+    assert.equal(p.sent[0].DialPrefs, 1 << 20);
+    assert.equal(p.config({type:'load'}).UseSeconds, false);
+    assert.equal(p.store.get('TAMATIME_LINK'), JSON.stringify(legacy));
+    p.ack();
+    p.config({type:'look', DateView:3});
+    assert.equal(p.sent.at(-1).UseSeconds, 0);
+    p.ack();
+    const profile = JSON.parse(p.store.get('TAMATIME_LINK'));
+    for (const [k,v] of Object.entries(legacy)) assert.equal(profile[k], k==='UseSeconds' ? false : v, k);
+    assert.equal(phone(profile, false, model).sent[0].UseSeconds, 0);
+    p.config({type:'look', UseSeconds:true});
+    assert.equal(p.sent.at(-1).UseSeconds, 1);
+    p.ack();
+    p.config({type:'look', BatteryView:2});
+    assert.equal(p.sent.at(-1).UseSeconds, 1);
+    assert.equal(p.requests.length, 1);
+    assert.equal(p.timers.length, 0);
+    const next = phone(JSON.parse(p.store.get('TAMATIME_LINK')), false, model);
+    assert.equal(next.sent[0].UseSeconds, 1);
+    assert.equal(next.config({type:'load'}).UseSeconds, true);
+    next.ack();
+    next.save({PebbleID:'', UseSeconds:false});
+    assert.equal(phone(JSON.parse(next.store.get('TAMATIME_LINK'))).sent[0].UseSeconds, 0);
+    next.ack();
+    next.save({PebbleID:'', UseSeconds:true});
+    assert.equal(phone(JSON.parse(next.store.get('TAMATIME_LINK'))).sent[0].UseSeconds, 1);
+    assert.equal(next.requests.length, 1);
+  }
+});
+
 test('one read-only fetch at startup, no overlapping fetch or watch transfer, no secrets', () => {
   const p = phone();
   const first = p.requests[0];
