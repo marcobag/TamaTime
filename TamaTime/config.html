@@ -57,7 +57,8 @@
   #accentLabel { display:flex; align-items:center; gap:9px }
   #swatch { width:17px; height:17px; background:#5fa; border-radius:50%; box-shadow:inset 0 0 0 1px #0003 }
   #originalNote { text-align:center; margin:9px 10px }
-  #feedback.error,#linkStatus.error { color:var(--error) }
+  #feedback.error,#linkStatus.error,#agendaStatus.error { color:var(--error) }
+  #agendaStatus { padding:0 0 14px; margin-top:0 }
   #retry { width:auto; margin:8px auto; display:block; padding:0 18px }
   summary { list-style:none; cursor:pointer }
   summary::-webkit-details-marker { display:none }
@@ -106,6 +107,18 @@
       </select>
     </label>
   </section>
+  <div id="agendaOptions" hidden>
+    <h2>Oggi</h2>
+    <section>
+      <label class="row"><span>Prossimo appuntamento<small>Mostra sotto l’ora il prossimo impegno di oggi. Consenti a Beeplet di accedere al Calendario nell’app Pebble.</small></span>
+        <input type="checkbox" role="switch" id="Agenda" aria-describedby="agendaStatus">
+      </label>
+      <label class="row" id="hideTitlesRow" hidden><span>Nascondi titoli<small>Sul polso vedi l’orario e la dicitura «Impegno privato».</small></span>
+        <input type="checkbox" role="switch" id="HideTitles">
+      </label>
+      <p id="agendaStatus" role="status" hidden></p>
+    </section>
+  </div>
   <div>
     <h2>Informazioni sul quadrante</h2>
     <section>
@@ -170,6 +183,10 @@
       <span>Meteo locale<small>Living World usa il meteo di Pebble con il permesso Posizione. Da 6 km/h alberi, nuvole, pioggia e neve seguono il vento. Da 20 km/h l’effetto aumenta. Senza dati gli alberi restano fermi.</small></span>
       <input type="checkbox" role="switch" id="Weather">
     </label>
+    <label class="row" id="temperatureRow" hidden>
+      <span>Temperatura nel cielo<small>Usa la temperatura del meteo di Pebble quando è disponibile.</small></span>
+      <input type="checkbox" role="switch" id="Temperature">
+    </label>
     <label class="row" id="sceneRow" hidden>Scena
       <select id="Scene" aria-describedby="sceneHelp">
         <option value="0">Automatica</option>
@@ -188,10 +205,10 @@
     <p id="sceneHelp" hidden></p>
     <label class="row"><span>Tamagotchi in grande</span><input type="checkbox" role="switch" id="SwapScreens"></label>
     <label class="row" id="vitals" data-modern hidden>
-      <span>Uno sguardo ai bisogni<small>Con un colpetto al polso vedi i bisogni per 5 secondi. In Living World età e peso prendono il posto della data. I cuori gialli indicano sazietà, quelli rosa felicità. Gli avvisi hanno la precedenza.</small></span>
+      <span>Dettagli al gesto<small id="glanceHelp"></small></span>
       <input type="checkbox" role="switch" id="SecondLook">
     </label>
-    <p>Lo scudo con il cuore indica che la tata è attiva. Un colpetto al polso mostra la fine del turno per 5 secondi. La spunta conferma una cura automatica. Negli ultimi 5 minuti appare un punto esclamativo.</p>
+    <p>Lo scudo con il cuore compare quando la tata è attiva.</p>
   </section>
   <div data-modern hidden>
     <h2>Avvisi e vibrazioni</h2>
@@ -213,7 +230,7 @@
       </label>
     </section>
     <button id="reset" type="button" aria-describedby="resetHint">Ripristina l’aspetto iniziale</button>
-    <small id="resetHint">Conserva collegamento, movimento, meteo, avvisi e storico.</small>
+    <small id="resetHint">Conserva collegamento, movimento, meteo, calendario, avvisi e storico.</small>
   </div>
   <h2>Dati e privacy</h2>
   <section>
@@ -262,7 +279,7 @@ async function saveToPhone(message) {
 }
 const flags = ['Dashboard','SwapScreens','UseSeconds','SecondLook','PowerHistory','Weather'];
 const dialFields = ['BatteryView','DateView','ClockFormat','Accent','InfoView','DateLanguage','DisconnectView'];
-const dialSwitches = ['LeadingZero','PetVibration','DisconnectVibe','HourlyVibe','QuietIcon','LowPower'];
+const dialSwitches = ['LeadingZero','PetVibration','DisconnectVibe','HourlyVibe','QuietIcon','LowPower','Agenda','HideTitles','Temperature'];
 const appearance = {
   Style:1, BatteryView:0, DateView:0, DateLanguage:0, ClockFormat:0, LeadingZero:true,
   UseSeconds:false, Accent:0, InfoView:0, QuietIcon:false, SwapScreens:false
@@ -278,7 +295,14 @@ const modes = [
 const models = {emery:'Time 2',gabbro:'Round 2',flint:'Pebble 2 Duo',chalk:'Time Round',basalt:'Time',aplite:'Pebble',diorite:'Pebble 2'};
 let savedURL = '', savedID = false, platform = '', lcd = null, modern = true;
 let pending = null, writing = false, samplePower = null, samplePet = null;
-let beforeReset = null, sampleSky = {};
+let beforeReset = null, sampleSky = {}, sampleAgenda = {};
+const agendaMessages = {
+  waiting:'In attesa del calendario. Riapri le impostazioni per aggiornare l’anteprima.',
+  error:'Calendario non disponibile. Controlla il permesso Calendario nell’app Pebble e sul telefono.',
+  unsupported:'Il calendario richiede una versione dell’app Pebble con supporto ai plugin.',
+  empty:'Nessun altro appuntamento oggi. L’ora torna grande.',
+  ok:'Calendario collegato. L’anteprima mostra i dati all’apertura della pagina.'
+};
 
 function values() {
   const look = {type:'look', Style:+document.querySelector('[name=style]:checked').value, MotionMode:+$('MotionMode').value};
@@ -294,6 +318,13 @@ function values() {
 function updateControls(look) {
   $('originalNote').hidden = !modern || look.Style !== 0;
   $('styleOptions').hidden = !modern || look.Style === 0;
+  $('agendaOptions').hidden = !modern || !look.Style;
+  $('hideTitlesRow').hidden = $('agendaStatus').hidden = !look.Agenda;
+  $('agendaStatus').textContent = look.Agenda ? agendaMessages[sampleAgenda.status] || agendaMessages.waiting : '';
+  $('agendaStatus').className = ['error','unsupported'].includes(sampleAgenda.status) ? 'error' : '';
+  $('glanceHelp').textContent = look.Agenda && look.Style ?
+    'Per 5 secondi leggi sotto il pet il titolo e, tra parentesi, l’ora di fine. I titoli lunghi scorrono una volta. Se sei libero, vedi i prossimi due impegni.' :
+    'Con un colpetto al polso vedi i bisogni per 5 secondi. I cuori gialli indicano sazietà, quelli rosa felicità. Gli avvisi hanno la precedenza.';
   $('lowPowerRow').hidden = !look.UseSeconds;
   $('dateLanguageRow').hidden = ![0,1,2,6].includes(look.DateView);
   $('swatch').style.background = swatches[look.Accent] || swatches[0];
@@ -378,6 +409,7 @@ $('form').onsubmit = async event => {
     if (url !== savedURL || $('key').value) {
       lcd = samplePower = samplePet = null;
       sampleSky={};
+      sampleAgenda={};
     }
     connection(url, result.hasId);
     $('Dashboard').checked = result.Dashboard === true;
@@ -405,7 +437,18 @@ async function load() {
     document.querySelector('[name=style][value="' + style + '"]').checked = true;
     $('MotionMode').value = String(!light && settings.MotionMode >= 3 ? 0 : settings.MotionMode);
     sampleSky={DetectedWeather:settings.DetectedWeather,Sunrise:settings.Sunrise,
-      Sunset:settings.Sunset,MoonPhase:settings.MoonPhase};
+      Sunset:settings.Sunset,MoonPhase:settings.MoonPhase,Degrees:settings.Degrees};
+    // Keep the preview in memory only. Only preference switches go back to Pebble.
+    sampleAgenda={status:settings.AgendaStatus};
+    if (modern && settings.Agenda && settings.AgendaStatus==='ok' &&
+        typeof settings.NextTime==='string' && /^(?:Ora|(?:[01]\d|2[0-3]):[0-5]\d)$/.test(settings.NextTime)) {
+      sampleAgenda.time=settings.NextTime;
+      if (!settings.HideTitles) {
+        sampleAgenda.color=['#5af','#fa5','#aaf','#aaa'][settings.NextColor];
+        if (typeof settings.NextTitle==='string')
+          sampleAgenda.title=settings.NextTitle.slice(0,128).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+      }
+    }
     $('Scene').value=String(Number.isInteger(settings.Scene) && settings.Scene>=0 && settings.Scene<=10 ? settings.Scene:0);
     flags.forEach(id => { $(id).checked = !!settings[id]; });
     dialFields.forEach(id => {
@@ -413,7 +456,7 @@ async function load() {
       if ($(id).selectedIndex < 0) $(id).value = '0';
     });
     dialSwitches.forEach(id => {
-      $(id).checked = typeof settings[id] === 'boolean' ? settings[id] : id==='LeadingZero' || id==='PetVibration';
+      $(id).checked = typeof settings[id] === 'boolean' ? settings[id] : ['LeadingZero','PetVibration','Temperature'].includes(id);
     });
     lcd = Array.isArray(settings.lcd) && settings.lcd.length === 64 ? settings.lcd : null;
     samplePower = settings.power || null;
@@ -462,6 +505,7 @@ function preview(look) {
   base.classList.toggle('round', round);
   const world = modern && look.Style===2;
   $('climate').hidden=$('sceneRow').hidden=$('sceneHelp').hidden=!world;
+  $('temperatureRow').hidden=!world || !look.Weather;
   if (world) {
     const current=$('Scene').options[sampleSky.DetectedWeather];
     $('sceneHelp').textContent=look.Scene ?
@@ -553,14 +597,10 @@ function preview(look) {
     const end=title?cx+inset:cx+Math.floor(used/2);
     if (shield) {
       const x=end-used+1, y=header-6;
-      const ink=modern || round || platform==='basalt' ? (stats.ending?'#ffaa00':'#55ffaa') : 'white';
+      const ink=modern || round || platform==='basalt' ? '#55ffaa' : 'white';
       [4,8,12,12,12,12,12,12,10,8,6,4,2].forEach((w,i)=>rect(x+6-w/2,y+i,w,1,ink));
-      if (stats.ending) {
-        rect(x+5,y+2,2,5,'black');rect(x+5,y+8,2,2,'black');
-      } else {
-        rect(x+3,y+4,2,2,'black');rect(x+7,y+4,2,2,'black');rect(x+3,y+5,6,2,'black');
-        rect(x+4,y+7,4,1,'black');rect(x+5,y+8,2,1,'black');
-      }
+      rect(x+3,y+4,2,2,'black');rect(x+7,y+4,2,2,'black');rect(x+3,y+5,6,2,'black');
+      rect(x+4,y+7,4,1,'black');rect(x+5,y+8,2,1,'black');
     }
     if (icon) {
       const start=end-iconW, bar=iconW-6;
@@ -630,9 +670,26 @@ function preview(look) {
     if(line) text(line,cx,round?161:156,'white',12);
     return;
   }
-  const header=round?28:14;
-  topRow(header,round?72:90,mint);
-  clock(round?(big?37:41):(big?30:29),big?5:6,round?(big?4:5):(big?5:7),'white',mint);
+  if (look.Agenda && sampleAgenda.time) {
+    topRow(round?24:14,round?65:90,mint);
+    const sx=round ? (!big && (seconds || h12) ? 4 : 5) : big ? 5 : 6;
+    clock(round?33:big?24:27,sx,round?(big?3:4):(big?4:5),'white',mint);
+    const half=round?95:90, left=cx-half, row=round?(big?59:73):(big?63:80);
+    const tint=look.HideTitles?'#aaa':sampleAgenda.color || '#5af', start=left+9+(h12?65:46);
+    let when=sampleAgenda.time;
+    if (h12 && when!=='Ora') {
+      const hour=+when.slice(0,2);
+      when=(hour%12 || 12)+when.slice(2)+(hour<12?' AM':' PM');
+    }
+    const title=look.HideTitles?'Impegno privato':sampleAgenda.title || 'Appuntamento';
+    const chars=Array.from(title), limit=Math.floor((cx+half-start)/8);
+    rect(left,row+6,3,14,tint);
+    text(when,left+9,row+13,tint,13,'left');
+    text(chars.length>limit ? chars.slice(0,limit-1).join('')+'…' : title,start,row+13,'white',13,'left');
+  } else {
+    topRow(round?28:14,round?72:90,mint);
+    clock(round?(big?37:41):(big?30:29),big?5:6,round?(big?4:5):(big?5:7),'white',mint);
+  }
   const y=round?(big?80:97):(big?89:106), ph=round?(big?123:108):(big?110:94);
   const radius=round?(big?119:106):(big?100:93), left=cx-radius, width=radius*2;
   const scale=(round?6:5)+(big?1:0), ly=round?(big?82:102):(big?96:113);
@@ -653,6 +710,19 @@ function preview(look) {
     const season=Math.floor(((date.getMonth()+1)%12)/3), winter=!season, fall=season===3, spring=season===1;
     const code=look.Scene || (look.Weather && sampleSky.DetectedWeather) || 0;
     const fog=code===10, storm=code===9, snow=code>=6 && code<=8;
+    const temp=sampleSky.Degrees;
+    let degrees=look.Weather && look.Temperature && Number.isInteger(temp) && temp>=-99 && temp<=199;
+    const cloudy=code>=2 && !fog, tx=left+29, ty=y+(cloudy?13:11);
+    if (degrees && lcd && !(stats && stats.asleep)) {
+      // As on the watch, omit the reading if it would cross the LCD ink.
+      const span=temp<0?(temp<=-10?20:14):temp>=100?21:temp>=10?15:9;
+      for (let r=0;r<16 && ly+r*scale<ty+16;r++) {
+        if (ly+(r+1)*scale<=ty-2) continue;
+        for (let c=0;c<32 && cx+(c-16)*scale<tx+span+2;c++) {
+          if (cx+(c-15)*scale>tx-span-2 && (lcd[r*4+(c>>3)] & (128>>(c&7)))) degrees=false;
+        }
+      }
+    }
     const heavy=storm || code===5 || code===7, wet=code>=4 && code<=9;
     const sky=night?'#005':fog?'#aaa':storm?'#55a':dusk?'#faa':code===5?'#55a':
       wet || code===3?'#aaf':spring?'#5ff':fall?'#fa5':'#5af';
@@ -668,7 +738,7 @@ function preview(look) {
         rect(right-29+(moon>4?-r:r-span),y+16+j*3,span,3,'#ffa');
       }
     } else if(!night && code<3) {
-      const t=(m-rise)/(set-rise), sx=left+26+Math.floor(t*(width-52));
+      const t=(m-rise)/(set-rise), sx=left+Math.max(degrees?65:26,26+Math.floor(t*(width-52)));
       const sy=y+13+Math.floor(2*(t-.5)**2*(ph-38)), gold=dusk?'#ffa':'#ff5';
       rect(sx-6,sy-10,12,20,gold);rect(sx-10,sy-6,20,12,gold);rect(sx-8,sy-8,16,16,gold);
     }
@@ -678,11 +748,12 @@ function preview(look) {
       rect(px+3,py-3,n-7,5,c);rect(px+8,py-7,n-18,5,c);rect(px+12,py-10,9,4,c);
     }
     if(code>=2 && !fog) {
-      cloud(left+12,y+15,heavy?52:38);cloud(right-49,y+21,37);
+      if(!degrees)cloud(left+12,y+15,heavy?52:38);
+      cloud(right-49,y+21,37);
       if(code>=3)cloud(cx-37,y+12,45);
       if(heavy)cloud(right-81,y+12,48);
     } else if(!night && !fog) {
-      const x=m<(rise+set)/2?right-43:left+30;
+      const x=m<(rise+set)/2?right-43:left+(degrees?66:30);
       for(let i=0;i<2;i++){
         rect(x+14*i-5,y+17-6*i,4,2,'#055');rect(x+14*i+1,y+17-6*i,4,2,'#055');rect(x+14*i-2,y+19-6*i,4,2,'#055');
       }
@@ -700,8 +771,20 @@ function preview(look) {
     rect(left,base-10,width,10,turf);
     for(const side of [-1,1]){
       const x=cx+side*(radius-19), bark=night?'#000':'#505';
-      rect(x-2,base-31,5,23,bark);
-      if(winter)for(let i=0;i<4;i++){
+      if(side<0)rect(x-2,base-31,5,23,bark);
+      if (side===1) {
+        const a=x-1, b=base-10, roof=snow?'#fff':night?'#f05':'#f50';
+        const light=night && !(stats && stats.asleep)?'#ff5':'#5af';
+        rect(a+6,b-29,6,15,'#005');rect(a+8,b-28,2,12,roof);
+        rect(a-14,b-19,28,20,'#005');rect(a-12,b-17,24,16,night?'#55a':'#ffa');
+        for(let i=0;i<8;i++){
+          rect(a-2-2*i,b-32+2*i,4+4*i,4,'#005');
+          if(i)rect(a+1-2*i,b-32+2*i,4*i-2,2,roof);
+        }
+        rect(a-15,b-16,30,2,roof);rect(a-4,b-12,8,12,'#005');rect(a-2,b-10,4,10,'#a50');
+        for(const dx of [-8,8]){rect(a+dx-3,b-12,6,8,'#005');rect(a+dx-2,b-11,4,6,light);}
+        rect(a-2,b-22,4,4,light);rect(a-5,b+1,10,2,'#aaa');rect(a-7,b+4,14,2,'#aaa');
+      } else if(winter)for(let i=0;i<4;i++){
         const r=3+3*i;
         rect(x-r,base-43+i*6,2*r+1,7,night?'#000':'#055');
         rect(x-r,base-43+i*6,r+3,3,snow?'#fff':night?'#05a':'#5aa');
@@ -725,8 +808,20 @@ function preview(look) {
         if(!flake && heavy)rect(px-2,py+4,2,5,pale);
       }
     }
-    if(storm)[[2,9],[-1,9],[-4,15],[2,6],[0,5],[-2,4]].forEach(([dx,w],j)=>rect(left+13+dx,y+18+j*4,w,4,'#ff5'));
+    if(storm)[[2,9],[-1,9],[-4,15],[2,6],[0,5],[-2,4]].forEach(([dx,w],j)=>rect(right-16+dx,y+18+j*4,w,4,'#ff5'));
     if(fog)rect(left,base-21,width,7,mist);
+    if(degrees) {
+      const value=sampleSky.Degrees+'°';
+      if(cloudy) {
+        const paper=night?'#55a':'white', shade=night?'#05a':'#5af';
+        rect(tx-24,y+22,48,5,shade);rect(tx-18,y+25,36,8,shade);
+        rect(tx-24,y+16,48,9,paper);rect(tx-21,y+13,42,15,paper);
+        rect(tx-18,y+10,36,20,paper);rect(tx-13,y+8,24,4,paper);rect(tx-5,y+4,13,7,paper);
+      } else {
+        text(value,tx+1,ty+8,outline,14);
+      }
+      text(value,tx,ty+7,ink,14);
+    }
   }
   pet(ly+8*scale,scale,ink,outline);
   ctx.restore();

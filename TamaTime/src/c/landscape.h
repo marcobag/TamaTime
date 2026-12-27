@@ -163,6 +163,96 @@ static void lw_bolt(GContext *ctx,int x,int y,unsigned phase) {
   if(pulse) block(ctx,x-4,y+23,3,3,GColorFromHEX(0xFFFFAA));
 }
 
+static void lw_house(GContext *ctx,int x,int y,bool dark,bool glow,bool snow) {
+  GColor deep=GColorFromHEX(0x000055);
+  GColor wall=dark?GColorFromHEX(0x5555AA):GColorFromHEX(0xFFFFAA);
+  GColor roof=snow?GColorWhite:dark?GColorFromHEX(0xFF0055):GColorFromHEX(0xFF5500);
+  GColor lit=glow?GColorFromHEX(0xFFFF55):GColorFromHEX(0x55AAFF);
+  block(ctx,x+6,y-29,6,15,deep);
+  block(ctx,x+8,y-28,2,12,roof);
+  block(ctx,x-14,y-19,28,20,deep);
+  block(ctx,x-12,y-17,24,16,wall);
+  for (int i=0;i<8;i++) {
+    block(ctx,x-2-2*i,y-32+2*i,4+4*i,4,deep);
+    if (i) block(ctx,x+1-2*i,y-32+2*i,4*i-2,2,roof);
+  }
+  block(ctx,x-15,y-16,30,2,roof);
+  block(ctx,x-4,y-12,8,12,deep);
+  block(ctx,x-2,y-10,4,10,GColorFromHEX(0xAA5500));
+  block(ctx,x,y-6,2,2,GColorFromHEX(0xFFAA00));
+  for (int side=-1;side<=1;side+=2) {
+    int a=x+8*side;
+    block(ctx,a-3,y-12,6,8,deep);
+    block(ctx,a-2,y-11,4,6,lit);
+  }
+  block(ctx,x-2,y-22,4,4,lit);
+  block(ctx,x-5,y+1,10,2,GColorFromHEX(0xAAAAAA));
+  block(ctx,x-7,y+4,14,2,GColorFromHEX(0xAAAAAA));
+}
+
+// Pixels are 2x2. Coalesce each horizontal run. The same run enlarged by
+// one pixel outlines the reading against moving stars, sunlight or fog.
+static void lw_degrees(GContext *ctx,int x,int y,int degrees,GColor ink,int pad) {
+  static const uint8_t mini[10][7]={
+    {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31},
+    {30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,16,30,1,1,30},
+    {6,8,16,30,17,17,14}, {31,1,2,4,8,8,8}, {14,17,17,14,17,17,14}, {14,17,17,15,1,2,12}
+  };
+  if (degrees<0) {
+    block(ctx,x-pad,y+6-pad,8+pad*2,2+pad*2,ink);
+    x+=10;
+    degrees=-degrees;
+  }
+  for (int d=degrees>=100?100:degrees>=10?10:1;d;d/=10) {
+    const uint8_t *digit=mini[degrees/d%10];
+    for (int r=0;r<7;r++) {
+      int col=0;
+      while (col<5) {
+        if (!(digit[r] & (16>>col))) { col++; continue; }
+        int start=col++;
+        while (col<5 && (digit[r] & (16>>col))) col++;
+        block(ctx,x+start*2-pad,y+r*2-pad,(col-start)*2+2*pad,2+2*pad,ink);
+      }
+    }
+    x+=12;
+  }
+  block(ctx,x+1-pad,y-pad,4+2*pad,2+2*pad,ink);
+  block(ctx,x+1-pad,y+4-pad,4+2*pad,2+2*pad,ink);
+  block(ctx,x-pad,y+1-pad,2+2*pad,4+2*pad,ink);
+  block(ctx,x+4-pad,y+1-pad,2+2*pad,4+2*pad,ink);
+}
+
+// Draw between the sky and the LCD, on the same updates as the landscape.
+// Check the small strip actually used by the digits, not the pet's feet.
+static inline void lw_reading(GContext *ctx,int cx,int half,int top,int lcd_y,int scale,
+                              bool lcd[16][32],bool dark,int code,int degrees) {
+  if (degrees < -99 || degrees > 199) return;
+  const bool cloudy=code>=LW_PARTIAL && code<=LW_STORM;
+  const int width=degrees<0 ? (degrees<=-10?40:28) : degrees>=100 ? 42 : degrees>=10 ? 30 : 18;
+  const int y=top+(cloudy?13:11);
+  const int x=cx-half+29,left=x-width/2;
+  const int first=cx-16*scale;
+  for (int row=0;row<16 && lcd_y+row*scale<y+16;row++) {
+    if (lcd_y+(row+1)*scale<=y-2) continue;
+    for (int col=0;col<32 && first+col*scale<left+width+2;col++)
+      if (lcd[row][col] && first+(col+1)*scale>left-2) return;
+  }
+  if (cloudy) {
+    const GColor shade=dark?GColorFromHEX(0x0055AA):GColorFromHEX(0x55AAFF);
+    const GColor paper=dark?GColorFromHEX(0x5555AA):GColorWhite;
+    block(ctx,x-24,top+22,48,5,shade);
+    block(ctx,x-18,top+25,36,8,shade);
+    block(ctx,x-24,top+16,48,9,paper);
+    block(ctx,x-21,top+13,42,15,paper);
+    block(ctx,x-18,top+10,36,20,paper);
+    block(ctx,x-13,top+8,24,4,paper);
+    block(ctx,x-5,top+4,13,7,paper);
+  } else {
+    lw_degrees(ctx,left,y,degrees,dark?GColorBlack:GColorWhite,1);
+  }
+  lw_degrees(ctx,left,y,degrees,dark?GColorWhite:GColorBlack,0);
+}
+
 static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int half,
                       bool sleeping,const uint8_t weather[6],bool valid,unsigned phase,
                       bool lcd[16][32]) {
@@ -260,6 +350,10 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
   block(ctx,x+7,base-3,w-14,3,turf);
   for(int side=-1;side<=1;side+=2) {
     int tx=cx+side*(half-19);
+    if (side>0) {
+      lw_house(ctx,tx-1,base-10,night,night && !sleeping,snow);
+      continue;
+    }
     int gust=flow.strength ? lw_wave(phase+(side>0?4:0)) : 0;
     int sway=flow.strength==2 ? gust*(winter?3:2)/7 : gust/5;
     int bend=0;
@@ -299,6 +393,7 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
     static const uint8_t lanes[12]={2,24,11,30,17,5,21,13,28,8,19,1};
     static const uint8_t rows[12]={3,24,16,8,30,21,12,27,19,10,1,29};
     int n=heavy?12:code==LW_SLEET?8:5;
+    int bolt=x+w-quiet.right>=26 ? x+w-16 : x+13;
     int span=half-57,range=h-37;
     for(int i=0;i<2*n;i++) {
       int lane=i/2,side=i&1;
@@ -315,7 +410,7 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
       if(flake) px+=lw_wave(frame+i*5)/(cross?6:2);
       if(px<x+4 || px+5>x+w || (px+5>quiet.left && px-4<quiet.right)) continue;
       int y=top+20+fall;
-      if(storm && px<x+27 && y<top+47) continue;
+      if(storm && px>bolt-12 && px<bolt+15 && y<top+47) continue;
       if (flake) {
         if(heavy && i%5==0) glint(ctx,px,y,pale);
         else block(ctx,px,y,3,3,pale);
@@ -330,16 +425,14 @@ static bool landscape(GContext *ctx,const struct tm *tm,int cx,int top,int h,int
         } else block(ctx,px,y,2,4,pale);
       }
     }
-    if(storm) {
-      int bolt=(quiet.left-x>=25 || x+w-quiet.right<26) ? x+13 : x+w-16;
-      lw_bolt(ctx,bolt,top+18,frame);
-    }
+    if(storm) lw_bolt(ctx,bolt,top+18,frame);
   } else if(!winter && !sleeping) {
     for(int i=0;i<4;i++) {
       int dx=22+i*5+lw_wave(frame+i*5);
       int px=(i&1)?x+w-dx:x+dx;
       if(px+5>quiet.left && px-5<quiet.right) continue;
       int y=top+23+((int)frame+i*11)%(h-35);
+      if ((i&1) && y>=base-44) continue;
       if(night) {
         if((frame+i*7)&8) glint(ctx,px,y,GColorFromHEX(0xFFFF55));
         else block(ctx,px,y,2,2,GColorFromHEX(0xFFAA00));

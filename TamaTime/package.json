@@ -33,7 +33,8 @@
             "PowerHistory",
             "ContextData",
             "WeatherData",
-            "DialPrefs"
+            "DialPrefs",
+            "AgendaData"
         ],
         "projectType": "native",
         "resources": {
@@ -110,7 +111,12 @@
             },
             {
                 "name": "Location",
-                "reason": "Usa il meteo di Pebble per cielo, alba e tramonto in Living World.",
+                "reason": "Mostra il cielo e la temperatura della prima località di Pebble in Living World.",
+                "required": false
+            },
+            {
+                "name": "Calendar",
+                "reason": "Mostra sul quadrante gli impegni di oggi e l’orario di fine. I titoli restano su telefono e orologio.",
                 "required": false
             }
         ],
@@ -263,5 +269,5 @@
             ]
         }
     },
-    "version": "5.6.0"
+    "version": "6.0.0"
 }

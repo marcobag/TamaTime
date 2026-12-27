@@ -21,6 +21,9 @@ static bool s_showingAttentionIcon, s_configured, s_swap;
 static bool s_time_on_big_screen = true;
 static bool s_screen_buffer[LCD_HEIGHT][LCD_WIDTH];
 static Motion s_motion;
+// Only an actual, validated walk sets this timestamp. Never persist poses.
+static time_t s_walk_at;
+static bool s_bridging;
 static AppTimer *s_step_timer, *s_expiry;
 static AppTimer *s_first_second;
 static uint8_t s_recovery_left;
@@ -42,6 +45,7 @@ static time_t s_last_look;
 #define HAS_STUDIO
 #include "world_motion.h"
 #include "sleep_lcd.h"
+#include "agenda.h"
 static uint8_t s_sleep_pose;
 static WorldMotion s_world;
 static BitmapLayer *s_background_layer;
@@ -52,6 +56,11 @@ static time_t s_last_short_vibe;
 static uint8_t s_studio;
 static bool s_look;
 static uint8_t s_weather[6];
+static uint8_t s_temperature;
+static uint8_t s_scroll_steps, s_scroll_step;
+static uint8_t scroll_budget(void);
+static bool allow_scroll(void);
+static bool agenda_footer_allowed(void);
 static time_t s_celebrate, s_sky_at;
 static bool s_was_alive;
 static void select_layout(void);
@@ -105,6 +114,16 @@ static void cancel_timer(AppTimer **timer) {
 }
 
 #include "sitter.h"
+
+static bool bridge_expired(void) {
+  if (!s_bridging) return false;
+  time_t now=time(NULL);
+  if (now>=s_walk_at && now-s_walk_at<150 && sitter_active()) return false;
+  s_motion.count=0;
+  s_index=0;
+  s_bridging=false;
+  return true;
+}
 
 static TimeUnits effective_tick(void) {
   return dial_seconds(s_prefs, s_seconds_requested, s_power.charge_percent,
@@ -189,6 +208,7 @@ static void refresh_background(void) {
 #endif
 
 static void schedule_step(void);
+static void update_listening(void);
 
 #ifdef HAS_STUDIO
 static bool sleep_enabled(void) {
@@ -234,7 +254,7 @@ static bool playable(void) {
 #ifdef HAS_STUDIO
   if (sleep_enabled()) return true;
 #endif
-  return s_motion.count!=0;
+  return s_motion.count!=0 && !bridge_expired();
 }
 
 static void recover_seconds(void *data) {
@@ -253,6 +273,10 @@ static void recover_seconds(void *data) {
 
 static void advance(void *data) {
   s_step_timer = NULL;
+  if (bridge_expired()) {
+    update_listening();
+    return;
+  }
   if (!s_motion.count || s_stale || !s_focused || s_mode == STILL) return;
   if (glancing() && (!s_glance_ms || s_low)) return;
 #ifdef HAS_STUDIO
@@ -270,6 +294,7 @@ static void advance(void *data) {
 // Each timer belongs to the current pose. No timer runs at rest.
 static void schedule_step(void) {
   cancel_timer(&s_step_timer);
+  if (bridge_expired()) return;
 #ifdef HAS_STUDIO
   if (s_sleep_pose && s_studio==2) {
     memset(pet_lcd(),0,sizeof(s_screen_buffer));
@@ -294,6 +319,7 @@ static void schedule_step(void) {
 }
 
 static void glance(void) {
+  if (bridge_expired()) update_listening();
   if (!playable() || s_stale || !s_focused || s_low || s_step_timer) return;
   time_t now = time(NULL);
   if (now >= s_last_gesture && now - s_last_gesture < 8) return;
@@ -314,6 +340,18 @@ static void glance(void) {
 static void close_details(void *data) {
   (void)data;
   s_detail_timer = NULL;
+#ifdef HAS_STUDIO
+  if (s_scroll_step<s_scroll_steps && s_focused) {
+    uint16_t interval=3400/s_scroll_steps;
+    ++s_scroll_step;
+    unsigned wait=s_scroll_step==s_scroll_steps ? 4300-(s_scroll_steps-1)*interval : interval;
+    if (!allow_scroll() || !agenda_footer_allowed()) {
+      wait=4300-(s_scroll_step-1)*interval;
+      s_scroll_steps=0;
+    }
+    s_detail_timer=app_timer_register(wait,close_details,NULL);
+  }
+#endif
   layer_mark_dirty(s_dial);
 }
 
@@ -322,18 +360,31 @@ static bool can_peek(void) {
   return s_look && s_configured && s_focused && !s_stale && s_detail[0] &&
     !(s_detail[5] & 0xE0) && s_detail[1] <= 4 && s_detail[2] <= 4;
 }
+
+static bool agenda_peek(void) {
+  if (!s_look || !s_configured || !s_focused || !s_studio || !s_day.count) return false;
+  time_t now=time(NULL);
+  DayPlan plan=agenda_today(localtime(&now));
+  return plan.now || plan.next;
+}
 #endif
 
 static void gesture(AccelAxisType axis, int32_t direction) {
-  bool peek = s_focused && sitter_active();
+  bool peek = false;
 #ifdef HAS_STUDIO
-  peek |= can_peek();
+  peek |= can_peek() || agenda_peek();
 #endif
   time_t now = time(NULL);
   if (peek && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
       (now < s_last_gesture || now - s_last_gesture >= 2)) {
     s_last_look = now;
-    s_detail_timer = app_timer_register(5000, close_details, NULL);
+    uint16_t hold=5000;
+#ifdef HAS_STUDIO
+    s_scroll_step=0;
+    s_scroll_steps=scroll_budget();
+    if (s_scroll_steps) hold=700;
+#endif
+    s_detail_timer = app_timer_register(hold, close_details, NULL);
     if (s_detail_timer) layer_mark_dirty(s_dial);
   }
   if (s_mode == ON_GESTURE || automatic_on_battery()) glance();
@@ -348,10 +399,9 @@ static void light_changed(bool on) {
 static void update_listening(void) {
   bool ready = playable() && !s_stale && s_focused && !s_low;
   bool tap = ready && (s_mode == ON_GESTURE || automatic_on_battery());
-  tap |= s_focused && sitter_active();
 #ifdef HAS_STUDIO
   sync_sleep_timer();
-  tap |= can_peek();
+  tap |= can_peek() || agenda_peek();
 #endif
   if (tap != s_listening) {
     if (tap) accel_tap_service_subscribe(gesture);
@@ -382,7 +432,6 @@ static void focus_changed(bool focused) {
   if (!focused) {
     cancel_timer(&s_detail_timer);
     cancel_timer(&s_first_second);
-    sitter_dismiss();
     suspend_playback();
   }
   else if ((s_mode == ALWAYS || (s_mode == AUTO && !automatic_on_battery())) && s_motion.count && !s_stale) schedule_step();
@@ -449,25 +498,64 @@ static void mark_received(bool attention, uint8_t flags) {
 #ifdef HAS_STUDIO
 static void accept_sky(DictionaryIterator *iter) {
   Tuple *weather = dict_find(iter, MESSAGE_KEY_WeatherData);
-  if (weather && weather->type == TUPLE_BYTE_ARRAY && weather->length == sizeof(s_weather)) {
+  if (weather && weather->type == TUPLE_BYTE_ARRAY &&
+      (weather->length==sizeof(s_weather) || weather->length==sizeof(s_weather)+1)) {
     memcpy(s_weather, weather->value->data, sizeof(s_weather));
+    s_temperature=weather->length==7 ? weather->value->data[6] : 0;
     s_sky_at = time(NULL);
   }
+}
+
+static bool sky_temperature(int *degrees) {
+  time_t now=time(NULL);
+  if (!s_temperature || !s_sky_at || now<s_sky_at || now-s_sky_at>=125) return false;
+  *degrees=(int)s_temperature-100;
+  return true;
 }
 #endif
 
 static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator *iter) {
   bool moving = s_motion.count && !s_stale;
   uint8_t profile = s_motion.profile, stage = s_motion.stage;
-  if (!motion_parse(&s_motion, bytes, len)) return;
   Tuple *detail = dict_find(iter, MESSAGE_KEY_ContextData);
+  const uint8_t *c=detail && detail->type==TUPLE_BYTE_ARRAY &&
+    (detail->length==SITTER_CONTEXT || detail->length==SITTER_RECEIPT) &&
+    detail->value->uint8==1 ? detail->value->data : NULL;
+  time_t now=time(NULL);
+  // During a care the server temporarily drops its walk, sometimes in
+  // the middle of drawing an empty LCD. Only bridge an exact v1 still
+  // for the same healthy, awake pet. Never mask a new stage or a pause.
+  bool care_still=len==70 && bytes[0]==1 && !(bytes[1]&~MOTION_ATTENTION) &&
+    !bytes[68] && !bytes[69] && bytes[2] && bytes[3] && bytes[3]<=11 &&
+    c && sitter_minutes(c,bytes[1]) && !(c[5]&3) && c[1]<=4 && c[2]<=4;
+  bool transient=care_still && bytes[2]==profile && bytes[3]==stage && !s_stale && s_has_image &&
+    s_detail[0] && !(s_detail[5]&0xeb) && !(s_motion.flags&(MOTION_STALE|MOTION_PAUSED));
+  bool keep=transient && moving && now>=s_walk_at && now-s_walk_at<150;
+  bool blank=care_still && !keep;
+  for (int i=4; blank && i<68; ++i) if (bytes[i]) blank=false;
+  if (keep || (transient && blank)) {
+    // Keep the pose timer and remaining glance budget exactly as they are.
+    // Past the hard limit a blank can keep only a stationary image.
+    s_motion.flags=s_motion.data[1]=bytes[1];
+    if (!keep) {
+      s_motion.count=s_index=0;
+      suspend_playback();
+    }
+  } else {
+    if (!motion_parse(&s_motion, bytes, len)) return;
+    if (s_motion.count) s_walk_at=now;
+  }
+  s_bridging=keep;
   memset(s_detail, 0, sizeof(s_detail));
-  if (detail && detail->type == TUPLE_BYTE_ARRAY &&
-      (detail->length == SITTER_CONTEXT || detail->length == SITTER_RECEIPT) && detail->value->uint8 == 1) {
-    memcpy(s_detail, detail->value->data, sizeof(s_detail));
-    sitter_receive(detail->value->data,detail->length,s_motion.flags);
+  if (c) {
+    memcpy(s_detail,c,sizeof(s_detail));
+    s_sitter=(Sitter){now,sitter_minutes(c,s_motion.flags)};
   } else sitter_clear();
-  if (!s_detail[0] || (s_detail[5] & 0xE8) || (s_motion.flags & (MOTION_STALE | MOTION_PAUSED)))
+  if ((!s_detail[0] || (s_detail[5] & 0xE8) || (s_motion.flags & (MOTION_STALE | MOTION_PAUSED)))
+#ifdef HAS_STUDIO
+      && !agenda_peek()
+#endif
+     )
     cancel_timer(&s_detail_timer);
 #ifdef HAS_STUDIO
   memset(s_weather, 0, sizeof(s_weather));
@@ -486,6 +574,10 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
   if (!alive || profile != s_motion.profile) s_celebrate = 0;
   s_was_alive = alive;
 #endif
+  if (keep || (transient && blank)) {
+    mark_received((s_motion.flags & MOTION_ATTENTION)!=0,s_motion.flags);
+    return;
+  }
   bool same = moving && s_motion.count && profile == s_motion.profile && stage == s_motion.stage;
   int match = same && s_mode != STILL ? motion_match(&s_motion, pet_lcd()) : -1;
   if (!same) {
@@ -496,6 +588,9 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
   }
   s_index = match < 0 ? 0 : (uint8_t)match;
   mark_received((s_motion.flags & MOTION_ATTENTION) != 0, s_motion.flags);
+  // A new session cannot borrow a pet from the old session. Show the
+  // waiting state instead of claiming a completely blank image is ready.
+  if (blank) s_has_image=false;
 #ifdef HAS_STUDIO
   if (keep_sleep) return;
 #endif
@@ -553,7 +648,8 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_has_image = false;
     cancel_timer(&s_detail_timer);
     sitter_clear();
-    s_sitter=(Sitter){0};
+    s_bridging=false;
+    s_walk_at=0;
     s_detail[0] = 0;
 #ifdef HAS_STUDIO
     s_was_alive = false;
@@ -561,6 +657,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
     s_world=(WorldMotion){0};
     s_sleep_pose=0;
     s_sky_at = 0;
+    agenda_clear();
 #endif
     suspend_playback();
     cancel_timer(&s_expiry);
@@ -642,6 +739,16 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple *configured = dict_find(iter, MESSAGE_KEY_Configured);
   if (configured && configured->length) configure(iter, configured->value->uint8 != 0);
   if (!s_configured) return;
+#ifdef HAS_STUDIO
+  Tuple *agenda=dict_find(iter,MESSAGE_KEY_AgendaData);
+  if (!s_studio) agenda_clear();
+  else if (agenda) {
+    if (agenda->type==TUPLE_BYTE_ARRAY) agenda_read(agenda->value->data,agenda->length,time(NULL));
+    else agenda_clear();
+    update_listening();
+    refresh_status();
+  }
+#endif
   Tuple *packet = dict_find(iter, MESSAGE_KEY_MotionData);
   if (packet && packet->type == TUPLE_BYTE_ARRAY) {
     accept_motion(packet->value->data, packet->length, iter);
@@ -654,6 +761,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
       attention && attention->length) {
     suspend_playback();
     s_motion.count = 0;
+    s_bridging=false;
     cancel_timer(&s_detail_timer);
     sitter_clear();
     s_detail[0] = 0;
@@ -670,7 +778,10 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
 static void refresh_clock(void) {
   time_t now = time(NULL);
   int minute = localtime(&now)->tm_min;
-  if (s_prev_minute >= 0 && minute != s_prev_minute) requestStateFromServer();
+  if (s_prev_minute >= 0 && minute != s_prev_minute) {
+    if (bridge_expired()) update_listening();
+    requestStateFromServer();
+  }
   s_prev_minute = minute;
   refresh_status();
 }
@@ -784,6 +895,10 @@ static void requestStateFromServer(void) {
 #endif
   dict_write_uint32(out, MESSAGE_KEY_RequestState, word);
   dict_write_uint16(out, MESSAGE_KEY_Draws, s_draws);
+#ifdef HAS_STUDIO
+  if (s_day.count && !agenda_valid(time(NULL))) agenda_clear();
+  if (s_day.count) dict_write_uint16(out,MESSAGE_KEY_AgendaData,1);
+#endif
   dict_write_end(out);
   // A missed update expires locally. Never quit the clock on a failed send.
   if (app_message_outbox_send() == APP_MSG_OK) s_draws = 0;

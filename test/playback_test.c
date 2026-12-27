@@ -383,147 +383,55 @@ static void seconds_recovery(void) {
   settings_message(false,STILL);
 }
 
-static void sitter_receipts(void) {
-  settings_message(true, ALWAYS);
-  const int before = sends, vibrations = buzzes;
-  DictionaryIterator it = {0};
-  uint8_t *c = sitter_packet(&it, true, 480);
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_remaining() == 480 && on_tap && !sitter_notice());
-  c[1] = c[2] = 4; // Changes to the hearts alone cannot prove automatic care.
-  prv_inbox_received_handler(&it, NULL);
-  assert(!s_notice_timer && s_detail[1] == 4 && s_detail[2] == 4);
-
-  it.field[MESSAGE_KEY_ContextData].length = 18;
-  c[13] = 1; // Zero is a valid low word of an event timestamp.
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_notice() == 1 && !strcmp(sitter_label(1), "PASTO"));
-  on_tap(0, 1);
-  assert(sitter_peek() && s_step_timer && s_expiry && s_notice_timer);
-  elapse(4999);
-  assert(sitter_peek() && sitter_notice() == 1);
-  on_tap(0, 1);
-  prv_inbox_received_handler(&it, NULL); // Neither timer may restart.
-  elapse(1);
-  assert(!sitter_peek() && !s_detail_timer && sitter_notice() == 1);
-  elapse(1000);
-  prv_inbox_received_handler(&it, NULL);
-  assert(!sitter_notice() && !s_notice_timer && s_step_timer);
-  c[17] = 0xfe; // Same action, different identifier.
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_notice() == 1 && s_sitter.last_id == 0xfe000000u);
-  elapse(2000);
-  on_tap(0, 1);
-  assert(sitter_peek());
-  focus_changed(false);
-  assert(!s_detail_timer && !s_notice_timer && !s_step_timer && !on_tap);
-  focus_changed(true);
-  prv_inbox_received_handler(&it, NULL);
-  assert(on_tap && s_step_timer && !sitter_notice());
-  assert(sends == before && buzzes == vibrations);
-  settings_message(false, ALWAYS);
-  assert(!sitter_active() && !s_expiry && !on_tap);
-}
-
-static void sitter_shift(void) {
-  // Start at 23:59:58. The end time must be stable across midnight.
-  const unsigned day = 86400000;
-  elapse((2 * day - 2000 - now_ms % day) % day);
-  settings_message(true, STILL);
-  const int before = sends, vibrations = buzzes;
-  DictionaryIterator it = {0};
-  uint8_t *c = sitter_packet(&it, false, 6);
-  c[5] |= 1; // Asleep, without a playable sequence.
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_active() && !sitter_ending() && on_tap && !s_step_timer);
-  on_tap(0, 1);
-  char text[16];
-  for (int i = 0; i < 2; ++i) {
-    time_t now = time(NULL);
-    sitter_time(text, sizeof(text), localtime(&now), false);
-    assert(sitter_peek() && !strcmp(text, "TATA 00:05"));
-    elapse(2500);
+static void sitter_shield(void) {
+  settings_message(true,STILL);
+  int before=sends, vibrations=buzzes;
+  DictionaryIterator it={0};
+  uint8_t *c=sitter_packet(&it,false,6);
+  Tuple *tuple=&it.field[MESSAGE_KEY_ContextData];
+  prv_inbox_received_handler(&it,NULL);
+  assert(sitter_remaining()==6 && !on_tap && !s_step_timer);
+  // An old confirmation cannot arm a timer, replace the date or start a tap service.
+  tuple->length=18;
+  for (int action=1; action<=7; ++action) {
+    c[11]=1;
+    c[13]=action;
+    prv_inbox_received_handler(&it,NULL);
+    assert(sitter_active() && !on_tap && !s_detail_timer);
+    for (int i=0;i<TIMER_SLOTS;i++) if(timers[i].callback) assert(&timers[i]==s_expiry);
   }
-  assert(!sitter_peek() && !s_step_timer);
-  c[11] = 5;
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_ending() && sitter_notice() == SITTER_WARNING);
-  elapse(6000);
-  c[11] = 4;
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_ending() && !s_notice_timer && !sitter_notice());
-  c[11] = 1;
-  prv_inbox_received_handler(&it, NULL);
   elapse(60000);
-  assert(!sitter_active() && !sitter_ending() && !s_stale);
-  c[11] = c[12] = 255;
-  prv_inbox_received_handler(&it, NULL);
-  on_tap(0, 1);
-  time_t now = time(NULL);
-  sitter_time(text, sizeof(text), localtime(&now), true);
-  assert(sitter_peek() && !sitter_ending() && !strcmp(text, "MANUALE"));
+  assert(!sitter_active() && !s_stale);
+  c[11]=c[12]=255;
+  prv_inbox_received_handler(&it,NULL);
+  assert(sitter_remaining()==UINT16_MAX && !on_tap);
   elapse(EXPIRE_MS);
-  assert(s_stale && !sitter_active() && !on_tap && !s_detail_timer && !s_notice_timer);
-  assert(sends == before && buzzes == vibrations);
-}
-
-static void sitter_guards(void) {
-  DictionaryIterator it = {0};
-  uint8_t *c = sitter_packet(&it, false, 60);
-  Tuple *tuple = &it.field[MESSAGE_KEY_ContextData];
-  uint8_t *flags = &it.field[MESSAGE_KEY_MotionData].value->data[1];
-  tuple->length = 18;
-  c[13] = 3;
-  c[6] = 1;
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_active() && !sitter_notice());
-  c[6] = 0;
-  prv_inbox_received_handler(&it, NULL);
-  assert(!s_notice_timer); // Never replay a receipt suppressed by a need.
-  quiet_time = true;
-  *flags = MOTION_ATTENTION;
-  c[14]++;
-  prv_inbox_received_handler(&it, NULL);
-  assert(s_showingAttentionIcon && sitter_active() && !sitter_notice());
-  quiet_time = false;
-  *flags = 0;
-  c[14]++;
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_notice() == 3 && !s_sitter.raised && !s_step_timer);
-  for (int i = 0; i < 2; ++i) {
-    *flags = i ? MOTION_STALE : MOTION_PAUSED;
-    prv_inbox_received_handler(&it, NULL);
-    assert(!sitter_active() && !s_notice_timer && !on_tap);
+  assert(s_stale && !sitter_active());
+  for (int bit=8;bit<=128;bit*=2) {
+    c[5]=4|bit;
+    prv_inbox_received_handler(&it,NULL);
+    assert(sitter_active()==(bit==16));
   }
-  *flags = 0;
-  const uint8_t invalid[] = {0, 4|8, 4|32, 4|64, 4|128};
-  for (unsigned i = 0; i < sizeof(invalid); ++i) {
-    c[5] = invalid[i];
-    prv_inbox_received_handler(&it, NULL);
-    assert(!sitter_active() && !s_notice_timer && pet_lcd()[0][7]);
+  c[5]=4;
+  for (int flags=1;flags<=4;flags*=2) {
+    motion_packet(&it,flags,false);
+    prv_inbox_received_handler(&it,NULL);
+    assert(sitter_active()==(flags==MOTION_ATTENTION));
   }
-  c[5] = 4;
-  c[11] = 0;
-  prv_inbox_received_handler(&it, NULL);
-  assert(!sitter_active() && !s_notice_timer);
-  c[11] = 0xa1;
-  c[12] = 5; // 1441 minutes: one more than a full day.
-  prv_inbox_received_handler(&it, NULL);
-  assert(!sitter_active() && !s_notice_timer);
-  c[11] = 0xa0;
-  c[13] = 8; // A sender cannot turn an unknown action into a warning.
-  prv_inbox_received_handler(&it, NULL);
-  assert(sitter_remaining() == 1440 && !s_notice_timer);
-  tuple->length = 17;
-  prv_inbox_received_handler(&it, NULL);
-  assert(!sitter_active() && !on_tap && !s_detail[0]);
-  tuple->length = 18;
-  c[13] = 5;
-  prv_inbox_received_handler(&it, NULL);
-  on_tap(0, 1);
-  assert(sitter_peek() && sitter_notice() == 5);
-  settings_message(false, STILL);
-  assert(!sitter_active() && !s_detail_timer && !s_notice_timer && !on_tap);
+  motion_packet(&it,0,false);
+  c[11]=0xa1;
+  c[12]=5;
+  prv_inbox_received_handler(&it,NULL);
+  assert(!sitter_active());
+  c[11]=0xa0;
+  prv_inbox_received_handler(&it,NULL);
+  assert(sitter_remaining()==1440);
+  tuple->length=17;
+  prv_inbox_received_handler(&it,NULL);
+  assert(!sitter_active() && !s_detail[0]);
+  assert(sends==before && buzzes==vibrations+1);
+  settings_message(false,STILL);
+  assert(!sitter_active() && !s_detail_timer && !on_tap);
 }
 
 int main(void) {
@@ -547,9 +455,7 @@ int main(void) {
   alerts();
   compact_settings();
   seconds_recovery();
-  sitter_receipts();
-  sitter_shift();
-  sitter_guards();
+  sitter_shield();
   deinit();
   assert(!on_tap && !on_light);
   for (int i = 0; i < TIMER_SLOTS; ++i) assert(!timers[i].callback);

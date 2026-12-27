@@ -14,13 +14,20 @@ static void label(GContext *ctx, const char *text, GColor ink, GRect box, GTextA
 #include "world.h"
 
 #include "dial_layout.h"
+#include "agenda_draw.h"
 
 static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd[16][32],
                         BatteryChargeState p, int mode, bool large, bool seconds,
                         bool configured, bool stale, bool attention, bool paused, bool has_image) {
   (void)mode;
   const int cx=view.origin.x+view.size.w/2, top=view.origin.y;
-  const DialLayout g=dial_layout(view.size.w==260,view.size.h,large);
+  const bool round=view.size.w==260;
+  const DialLayout g=dial_layout(round,view.size.h,large);
+  // An OS overlay takes precedence. Do not squeeze an event into a reduced
+  // viewport or shift the LCD when a row appears or disappears.
+  const bool full=round ? view.size.h==260 : view.size.h==228 && view.size.w==200;
+  const DayPlan plan=configured && s_studio && full ? agenda_today(tm) : (DayPlan){0};
+  const bool show=plan.next || plan.now;
   const GColor mint=dial_accent();
   const bool clock24=dial_24h(s_prefs,clock_is_24h_style());
   const bool world=s_studio==2 && !stale && configured && has_image;
@@ -30,11 +37,20 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
   const bool strips=world && peek;
   graphics_context_set_fill_color(ctx,GColorBlack);
   graphics_fill_rect(ctx,view,0,GCornerNone);
-  if (g.header>=0) dial_header(ctx,cx,top+g.header,g.inset,tm,p,configured,stale,mint,strips);
-  if (g.sy) dial_clock(ctx,tm,cx,top+g.clock_y,g.sx,g.sy,clock24,s_prefs.leading_zero,seconds,mint);
+  const bool caption=show && s_detail_timer && agenda_footer_allowed();
+  if (g.header>=0) {
+    const bool chord=round && show;
+    dial_header(ctx,cx,top+(chord?11:g.header),chord?65:g.inset,tm,p,configured,stale,
+                mint,!show && strips && s_prefs.date!=5);
+  }
+  if (show && !(caption && !plan.next)) {
+    agenda_draw(ctx,cx,top,tm,&plan,round,large,clock24,seconds,mint);
+  } else {
+    if (g.sy) dial_clock(ctx,tm,cx,top+g.clock_y,g.sx,g.sy,clock24,s_prefs.leading_zero,seconds,mint);
+  }
   if (!g.scale) return;
   const int py=top+g.panel_y, ph=g.height;
-  const bool detail=peek && !world && ph>=60;
+  const bool detail=peek && !world && !show && ph>=60;
   bool night=false;
   if (world) {
     night=sky_panel(ctx,tm,cx,py,ph,g.half,s_detail[0] && (s_detail[5]&1),lcd);
@@ -52,9 +68,14 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
     if (!stale && celebrate()) {
       for (int i=0;i<6;i++) glint(ctx,cx-75+i*30,py+6+(i%2)*(ph-16),GColorFromHEX(0xFF5500));
     }
+    int degrees;
+    if (world && full && sky_temperature(&degrees))
+      lw_reading(ctx,cx,g.half,py,top+g.lcd_y,g.scale,lcd,night,s_weather[0],degrees);
     lcd_draw_cells(ctx,lcd,cx-16*g.scale,top+g.lcd_y,g.scale,world,night);
   }
-  if (g.footer>=0)
+  if (caption && g.footer>=0)
+    agenda_footer(ctx,cx,top+g.footer,&plan,clock24,round);
+  else if (g.footer>=0)
     status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,tm,strips);
 }
 #endif

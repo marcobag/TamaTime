@@ -7,46 +7,73 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 5.6
+## Beeplet 6.0
 
-If you already use 5.0 through 5.5, update the **Beeplet** watchface in place.
-Beeplet Care 5.0 still works. Care 5.4 updates the creator name in the package.
-The watchface UUID, profile, AppMessage keys, network
-permissions and plugin contract stay the same. Existing weather and scene
-settings carry over. The default **Scena** setting is **Automatica**.
+Upgrade only **Beeplet** in place. The watchface UUID, the existing
+AppMessage keys, server connection, saved preferences and Beeplet Care
+interface are unchanged. Care 5.0 and 5.4 work with this release.
+For a first installation, add Care if you want quick care. Configure only
+the watchface. Seconds are off by default and a 5.6 opt-in carries over.
 
-Seconds start off on both a new install and the first upgrade from 5.5
-or earlier, including before the phone reconnects. To enable them, turn on
-**Mostra i secondi** in the watchface settings. The choice persists across
-restarts. The switch now controls two smaller digits immediately to the
-right of the minutes on all seven platforms. In 12-hour mode AM or PM
-shares that column. The pet's status stays centered below the LCD.
+### Oggi on Time 2 and Round 2
 
-For a new installation, install **Beeplet** first, then **Beeplet Care** if you want quick care. Configure
-the watchface once. Its bundled phone plugin runs when requested, including
-while Care is in the foreground. The watchface still works on its own.
+1. Choose **Studio** or **Living World** in the watchface settings.
+2. Enable **Oggi → Prossimo appuntamento** and allow Calendar access in
+   Pebble. Also grant the mobile app access to the phone calendar.
+   Calendar is optional and starts off. **Nascondi titoli** requests times
+   only and displays *Impegno privato*. Originale and compact models
+   never subscribe. No extra calendar app or server integration is needed.
+3. Enable **Dettagli al gesto** to show the current title followed by the
+   end time in parentheses for five seconds below the pet. An upcoming
+   appointment keeps its normal place below the clock. When free, a
+   gesture shows the second upcoming appointment, or the only upcoming
+   appointment's time range. Pet alerts take priority in this strip.
+   Date, shield and battery stay in place. A long caption moves once,
+   with up to 20 steps during the existing five-second gesture. At or
+   below 20% on battery the watch truncates the title and keeps the end.
+4. For outdoor temperature enable **Meteo locale** and **Temperatura nel
+   cielo** in Living World. The unit comes from the same Pebble weather
+   location. If the temperature overlaps the pet, the pet takes priority.
+   The house is scenery. Its windows do not read home automation data.
 
-### Sitter on the watch
+The next timed event stays visible all day until its start. At that
+minute the watch advances locally. During the last event *Ora* marks
+the active title. Once the day is clear the large clock returns.
+A short timestamp uses the watch's 12/24 hour setting. Simultaneous
+starts get a count. Accent colors are derived from the calendar name.
 
-The shield with a heart means the sitter is active, including during sleep
-and with both battery and date hidden. A wrist tap reveals the estimated
-end time for five seconds, even in Statico. A manual shift has no deadline.
-During the last five minutes the shield shows an exclamation mark and turns
-amber on colour screens. A brief silent warning appears once as the watch
-enters that window. The shield clears when a shift ends or its data expires.
+The [Pebble source](https://developer.repebble.com/guides/plugins/preview/)
+is `calendar/event`. The [reference implementation](https://github.com/coredevices/pypkjs/blob/master/pypkjs/plugins/builtin.py#L199-L210)
+provides timestamps, all-day status, title and calendar. An ongoing event
+must still appear in the source snapshot. Some providers may omit it.
+All-day entries, previous or future dates and malformed intervals are
+excluded. Explicit cancellation, rejection and privacy flags are respected
+when supplied. Use **Nascondi titoli** for full title privacy. The standard
+source does not promise per-event privacy or acceptance metadata.
 
-In Studio and Living World, **In basso → Automatico** shows food in yellow
-and happiness in pink, sleep with the pet's wake time, or an approaching
-evolution. An unresolved need takes priority. The most recent confirmed
-automatic care can briefly replace this strip for six seconds at sync.
-The icon moves with existing watch updates. Statico and battery power at
-20% or less keep it still. The shield, wrist tap and confirmations add no
-polling, periodic timer, vibration or watch storage writes.
+The phone and watch keep titles in memory. Calendar data is never added
+to a Beeplet server request, battery sample, Dashboard or saved preferences.
+A normal minute response carries up to three appointments, each with a
+33-byte UTF-8 title limit. A full snapshot is at most 123 bytes. An
+unchanged snapshot needs only two bytes after cache confirmation.
+An empty or invalid feed clears the schedule. The watch expires snapshots
+within 125 seconds and checks the local date. An unavailable pet server
+can still leave a calendar-only reply to an existing minute request.
+No new background timer, HTTP fetch or watch poll is introduced.
 
-Originale uses the lower indicator row for brief messages. Compact faces
-use the date area and put hearts in the free margin when space permits.
-The shield works with existing v1 context. **Beeplet Server 3.4.5** adds
-care confirmations. Updating the watchface leaves Beeplet Care unchanged.
+### Sitter on all seven platforms
+
+A heart shield is the only sitter indicator. It clears when the shift
+ends or its data expires. There is no sitter countdown, receipt, animation
+timer, alert or gesture subscription. Real, unresolved needs retain their
+normal priority. Care can interrupt the server's walk with an instantaneous
+70-byte still, including a partially cleared LCD. For the same healthy,
+awake pet with an active sitter, Beeplet can continue a validated walk
+for up to 150 seconds from the last real clip, respecting the playback
+mode and the independent 125-second stale timeout. Repeated stills never
+renew that limit. A blank can retain a stationary pose. With no valid
+image from this session the watch displays a waiting message. No guessed
+care animation or extra server-side command is involved.
 
 | Project | Role | Pebble targets |
 | --- | --- | --- |
@@ -139,6 +166,7 @@ and sunset minutes, little endian. In byte 5, bits 0–2 hold the estimated
 moon phase and bits 3–7 carry the wind code. Values 0–2 are the existing
 calm and speed-only levels. Codes 3–18 give two speed levels per source
 sector, starting at north and proceeding clockwise. Reserved codes mean calm.
+The optional seventh byte is the rounded temperature plus 100.
 No new message or sensor is needed.
 
 Trees in every season use the first location's current `wind_speed.numericValue`
@@ -157,7 +185,7 @@ Scenery advances with the displayed poses. Awake playback uses elapsed
 pose durations quantized to 250 ms. At rest the sky changes with the minute.
 Extra motion stops at 20% or less on battery, during pause or out of focus.
 The scenery has no separate timer. The existing preference packet can carry the
-same six weather bytes to apply a scene change immediately. The next normal
+weather bytes to apply a scene change immediately. The next normal
 minute sync refreshes the data. A scene change preserves the current pose timer.
 
 Trees, mountain ridges, blossoms, summer foliage and autumn leaves change with
@@ -217,7 +245,7 @@ the server's walk-step counter.
   short vibrations are rate limited and respect focus and Quiet Time.
 - The settings packet appends DialPrefs after WeatherData. Its zero value
   restores previous defaults. It never changes the server protocol. The
-  settings preview only uses the most recent local charge and heart readings
+  settings preview uses the latest local charge, pet, weather and agenda readings
   when available. It does not poll the server.
 
 ## Setup
@@ -251,11 +279,9 @@ empty to disconnect. Never use /pebble for a watchface.
   Optional Pebble weather supplies the first location's sky and solar times
   with Location permission. Without it the face uses 06:00 and 18:00.
   No location is sent to Beeplet. Other platforms use a compact high-contrast display.
-- **Uno sguardo ai bisogni** shows confirmed food, joy, age and weight on a wrist
-  tap for five seconds on Time 2 and Round 2. In Living World, age and weight
-  replace the date. With an active sitter the end time uses the lower strip
-  or, when a higher-priority message is visible, the header. The landscape
-  stays visible throughout the gesture. The phone settings page previews
+- **Dettagli al gesto** shows the five-second schedule when Oggi has
+  events, otherwise it shows available pet information. Living World
+  keeps the landscape and LCD visible. The phone settings page previews
   the most recent 32 × 16 LCD when available. Design changes apply live.
 - **Tamagotchi in grande** enlarges the LCD while keeping the clock readable.
   **Mostra i secondi** is off by default.
@@ -275,7 +301,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 5.6 keeps the watchface UUID and phone profile key from versions 2 to 5.5. **Storico batteria**
+Beeplet 6.0 keeps the watchface UUID and phone profile key from versions 2 to 5.6. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -306,7 +332,7 @@ Use the [Pebble SDK](https://developer.repebble.com/sdk/) and Node.js.
 Tested with SDK 4.44. The repository deliberately includes no personal
 hostname. For a personal build, in a private copy replace the tama.example
 Internet domain in the watchface manifest with your hostname. Keep the optional
-Location permission in TamaTime if you want Pebble weather. Leave the Care
+Location permission for Pebble weather and Calendar for Oggi. Leave the Care
 manifest unchanged. Keep personal domains and private IDs out of the public tree.
 
 Approve only your own service. For local network servers see the
@@ -322,6 +348,10 @@ pebble build
 cd ..
 node --test test/companion.test.cjs test/plugin.test.cjs test/care.test.cjs
 PBW_PATH=TamaTime/build/TamaTime.pbw CARE_PBW_PATH=TamaCare/build/TamaCare.pbw node --test test/*.test.cjs
+cc -std=c99 -Wall -Wextra -Werror -pedantic test/agenda_test.c -o /tmp/beeplet-agenda
+/tmp/beeplet-agenda
+cc -std=gnu99 -Wall -Wextra -Werror -Itest/stub test/freeze_test.c TamaTime/src/c/motion.c -o /tmp/beeplet-freeze
+/tmp/beeplet-freeze
 cc -std=c99 -Wall -Wextra -Werror -pedantic test/landscape_test.c -o /tmp/beeplet-landscape
 /tmp/beeplet-landscape
 cc -std=c99 -Wall -Wextra -Werror -pedantic test/sleep_test.c TamaTime/src/c/motion.c -o /tmp/beeplet-sleep
@@ -360,18 +390,9 @@ and minute on the pet clock. Bytes 9–12 are two little-endian estimates in
 minutes for evolution and the end of the current sitter shift. Unknown numeric
 values use 255 or 65535. Weather data is added locally on the phone.
 
-The optional top-level `sitterEvent` contains `action`, `at` (epoch milliseconds)
-and `ageSec` (0–89). The server reports only a completed automatic action in
-the current active shift. A manual care, a lost game or a change in hearts
-alone never produces a confirmation. This is a snapshot, so offline or
-superseded events can be missed. The phone checks freshness again on each
-Bluetooth attempt, with no extra request. Dashboard data stays at 13 bytes.
-
-Only the watch-bound ContextData can grow to 18 bytes. Byte 13 selects
-meal, snack, game, clean, medicine, lights or discipline (1 through 7).
-Bytes 14–17 carry the low 32 bits of `at`, little-endian. The watch uses
-the action and identifier to suppress duplicates within the current session.
-The identifier is never written to flash.
+The phone ignores the optional top-level `sitterEvent`. The watch and
+Dashboard both receive the base 13-byte context. The watch also accepts
+the 18-byte legacy form and ignores its receipt suffix.
 
 ## Motion protocol v1
 

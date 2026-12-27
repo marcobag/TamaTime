@@ -16,12 +16,8 @@ static void dial_header(GContext *ctx, int cx, int y, int inset, const struct tm
                         BatteryChargeState p, bool configured, bool stale, GColor tint, bool peek) {
   char date[24], percent[8];
   bool shield=sitter_active();
-  // Keep the footer free for urgent needs or an ongoing receipt. Originale
-  // also keeps both rows of LCD indicators intact when looking up the end.
-  bool end_in_header=sitter_peek() && (!s_studio || s_detail[6] || s_showingAttentionIcon || sitter_notice());
-  bool stats=!end_in_header && peek && s_detail[3]<100 && s_detail[4]<100;
-  if (end_in_header) sitter_time(date,sizeof(date),tm,false);
-  else if (stats) {
+  bool stats=peek && s_detail[3]<100 && s_detail[4]<100;
+  if (stats) {
     snprintf(date,sizeof(date),"%d %s  %d %s",s_detail[3],s_detail[3]==1?"anno":"anni",
              s_detail[4],s_detail[5]&16?"g":"oz");
   } else dial_date(date,sizeof(date),s_prefs,tm);
@@ -40,18 +36,16 @@ static void dial_header(GContext *ctx, int cx, int y, int inset, const struct tm
     // Three status symbols can coincide on the smaller round chord.
     // Keep a complete date instead of letting the font wrap below the bar.
     bool long_date=s_prefs.date==0 || s_prefs.date==6 || s_prefs.date==7;
-    const bool narrow=width<52 || (width<86 && (stats || long_date || end_in_header));
-    if (end_in_header) {
-      if (width<74) sitter_time(date,sizeof(date),tm,true);
-    } else if (stats && width<52) {
+    const bool narrow=width<52 || (width<86 && (stats || long_date));
+    if (stats && width<52) {
       snprintf(date,sizeof(date),"%da",s_detail[3]);
     } else if (stats && width<76) {
       snprintf(date,sizeof(date),"%da %d%s",s_detail[3],s_detail[4],s_detail[5]&16?"g":"oz");
     } else if (width<52 && s_prefs.date!=4) {
       snprintf(date,sizeof(date),"%02d/%02d",tm->tm_mday,tm->tm_mon+1);
-    } else if (!stats && long_date && width<64) {
+    } else if (!stats && long_date && width<80) {
       DialPrefs shorter=s_prefs;
-      shorter.date=s_prefs.date==0 ? 1 : 3;
+      shorter.date=s_prefs.date==0 ? 2 : 3;
       dial_date(date,sizeof(date),shorter,tm);
     }
     graphics_context_set_text_color(ctx,tint);

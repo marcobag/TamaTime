@@ -1,5 +1,6 @@
 'use strict';
 
+var agenda = require('./agenda');
 var Clay = require('@rebble/clay');
 var configuration = require('./config');
 var messageKeys = require('message_keys');
@@ -16,6 +17,7 @@ var sending = null;
 var pendingImage = null;
 var pendingOptions = false;
 var pendingSky = false;
+var clearAgenda = false;
 var clearPrevious = false;
 var revision = 0;
 var lastLCD = null;
@@ -29,6 +31,17 @@ function platform() {
 
 function modernDial(model) {
   return model === 'emery' || model === 'gabbro';
+}
+
+function agendaEnabled() {
+  return !!(options.APIServerUrl && options.Agenda && options.Style && modernDial(platform()));
+}
+
+function degrees(prop) {
+  var n=prop && prop.numericValue;
+  if (!n || !Number.isFinite(n.value) || (n.unit!=='°C' && n.unit!=='°F')) return null;
+  var value=Math.round(n.value);
+  return value>=-99 && value<=(n.unit==='°C'?70:155) ? value : null;
 }
 
 function dialSettings(input, modern) {
@@ -129,7 +142,7 @@ function subscribeSky() {
   try {
     skySource = Pebble.subscribeToSource({
       category: 'weather', item: 'location', limit: 1,
-      properties: ['condition_code','condition','sunrise','sunset','wind_speed','wind_direction'],
+      properties: ['condition_code','condition','sunrise','sunset','wind_speed','wind_direction','temperature'],
       onData: function (event) {
         if (version !== skyVersion) return;
         sky = null;
@@ -146,7 +159,7 @@ function subscribeSky() {
         var now = Date.now(), expires = now + 2 * 3600000;
         if (Number.isFinite(event.validUntilMs) && event.validUntilMs > 0) expires = Math.min(expires, event.validUntilMs);
         sky = { at: now, until: expires, code: conditionCode(p), rise: rise, set: set,
-                wind: windCode(p) };
+                wind: windCode(p), degrees: degrees(p.temperature) };
       },
       onError: function () { if (version === skyVersion) sky = null; }
     });
@@ -167,8 +180,10 @@ function moonPhase() {
 function weatherBytes() {
   var data = currentSky();
   // Bits 0–2 are the moon phase, bits 3–7 carry wind in the same six bytes.
-  return [options.Scene || data.code, data.rise & 255, data.rise >> 8, data.set & 255, data.set >> 8,
+  var payload = [options.Scene || data.code, data.rise & 255, data.rise >> 8, data.set & 255, data.set >> 8,
           moonPhase() | (data.wind << 3)];
+  if (options.Temperature && Number.isInteger(data.degrees)) payload.push(100+data.degrees);
+  return payload;
 }
 
 // Standalone Clay callback. Re-enter the private ID when the destination changes.
@@ -224,6 +239,8 @@ function clean(input) {
     APIServerUrl: url, PebbleID: id, MotionMode: mode === 1 || mode === 2 || mode === 3 || mode === 4 ? mode : 0,
     UseSeconds: input.UseSeconds === true, SwapScreens: input.SwapScreens === true,
     Style: input.Style === 2 ? 2 : input.Style === 0 || (input.Style === undefined && input.Studio === false) ? 0 : 1,
+    Agenda: input.Agenda === true, HideTitles: input.HideTitles === true,
+    Temperature: input.Temperature !== false,
     SecondLook: input.SecondLook !== false, Weather: input.Weather === true,
     Scene: Number.isInteger(input.Scene) && input.Scene >= 0 && input.Scene <= 10 ? input.Scene : 0,
     ConnectionEpoch: Number.isSafeInteger(input.ConnectionEpoch) && input.ConnectionEpoch>0 ? input.ConnectionEpoch : 0,
@@ -257,7 +274,7 @@ function flush() {
   if (!(clearPrevious || pendingOptions || pendingImage)) return;
   var version = revision;
   var key = clearPrevious ? 'clear' : pendingOptions ? 'settings' : 'image';
-  var payload, receipt;
+  var payload, cached = false;
   if (key === 'clear') {
     payload = { Configured: 0 };
   } else if (key === 'settings') {
@@ -269,7 +286,7 @@ function flush() {
     if (pendingSky) payload.WeatherData = weatherBytes();
   } else {
     payload = pendingImage.packet;
-    receipt = pendingImage.receipt;
+    cached = pendingImage.cached;
     pendingImage = null;
     // Sample at send time. An image queued behind a preference update
     // cannot undo the selected scene or revive disabled weather.
@@ -298,21 +315,18 @@ function flush() {
           return;
         }
         if (key === 'clear') clearPrevious = false;
-        if (key === 'settings') pendingOptions = pendingSky = false;
+        if (key === 'settings') pendingOptions = pendingSky = clearAgenda = false;
+        if (payload.AgendaData) agenda.accepted(payload.AgendaData);
       }
       sending = null;
       flush();
     }
     try {
-      // Extend the watch's copy only. A queued image or Bluetooth retry
-      // can outlive a care receipt, but the base context is still useful.
-      var outgoing = payload;
-      if (receipt) {
-        var sentAt = Date.now();
-        if (sentAt >= receipt.received && sentAt < receipt.until)
-          outgoing = Object.assign({}, payload, {ContextData: payload.ContextData.concat(receipt.bytes)});
-      }
-      Pebble.sendAppMessage(outgoing, function () { finish(true); }, function () { finish(false); });
+      // Resample before every Bluetooth retry. Never re-send old titles
+      // after a permission change or an expired calendar subscription.
+      if (key !== 'clear' && agendaEnabled()) payload.AgendaData=agenda.packet(cached);
+      else if (key==='settings' && clearAgenda) payload.AgendaData=[0];
+      Pebble.sendAppMessage(payload, function () { finish(true); }, function () { finish(false); });
     } catch (e) {
       finish(false);
     }
@@ -325,8 +339,7 @@ function bytes(values, min, max) {
     values.every(function (b) { return typeof b === 'number' && b === (b & 255); });
 }
 
-// Never infer a completed care from changes in the gauges. Only a
-// confirmed server event from a live shift can extend the 13-byte v1 data.
+// Only the shield remains. Automatic care never extends the LCD packet.
 function sitterActive(packet) {
   var c = packet.ContextData, motion = packet.MotionData;
   var remaining = c && (c[11] | (c[12] << 8));
@@ -334,19 +347,6 @@ function sitterActive(packet) {
     ((remaining > 0 && remaining <= 1440) || remaining === 65535) &&
     c[1] <= 4 && c[2] <= 4 && c[6] <= 7 && (c[3] < 100 || c[3] === 255) &&
     (c[4] < 100 || c[4] === 255) && ((c[7] < 24 && c[8] < 60) || (c[7] === 255 && c[8] === 255));
-}
-
-function sitterReceipt(packet, event, requestedAt) {
-  if (!event || !sitterActive(packet) || !Number.isSafeInteger(event.at) || event.at <= 0 ||
-      !Number.isInteger(event.ageSec) || event.ageSec < 0 || event.ageSec >= 90) return null;
-  var code = ['meal','snack','game','clean','medicine','lights','discipline'].indexOf(event.action) + 1;
-  if (!code) return null;
-  // Use the server's age to tolerate clock skew and conservatively charge
-  // the full HTTP latency to the receipt's 90-second lifetime. Low 32 bits of
-  // the millisecond timestamp are an opaque identifier for deduplication.
-  var t = event.at;
-  return {received: requestedAt, until: requestedAt + (90 - event.ageSec) * 1000,
-          bytes: [code, t & 255, (t >>> 8) & 255, (t >>> 16) & 255, t >>> 24]};
 }
 
 function screenMessage(data) {
@@ -361,7 +361,6 @@ function screenMessage(data) {
         asleep: !!(value.ContextData[5]&1), need: value.ContextData[6], call: !!(data.motion[1]&1) } : null;
     if (previewPet && sitterActive(value)) {
       previewPet.sitter = true;
-      if ((data.context[11] | (data.context[12] << 8)) <= 5) previewPet.ending = true;
     }
     return value;
   }
@@ -417,24 +416,33 @@ function requestState(data) {
   if (!options.APIServerUrl || (now >= lastRequest && now - lastRequest < 5000)) return;
   cancelRequest();
   lastRequest = now;
+  var cached = !!data && (data.AgendaData===1 || data[messageKeys.AgendaData]===1);
   var xhr = new XMLHttpRequest();
   activeRequest = xhr;
   function failed() {
-    if (activeRequest === xhr) activeRequest = null;
+    if (activeRequest!==xhr) return;
+    activeRequest=null;
+    // Use this minute's otherwise missed response for the calendar alone.
+    // Never mark an unavailable pet as fresh or make another HTTP request.
+    if (data && agendaEnabled() && now<=Date.now() && Date.now()-now<15000) {
+      pendingImage={packet:{},cached:cached};
+      flush();
+    }
   }
   xhr.onerror = xhr.onabort = xhr.ontimeout = failed;
   xhr.onload = function () {
     if (activeRequest !== xhr) return;
-    activeRequest = null;
-    if (xhr.status < 200 || xhr.status >= 300 || Date.now() - now > 5000) return;
+    if (xhr.status < 200 || xhr.status >= 300 || Date.now() - now > 5000) return failed();
     try {
       var state = JSON.parse(xhr.responseText);
       var packet = screenMessage(state);
-      pendingImage = packet && {packet: packet, receipt: sitterReceipt(packet, state.sitterEvent, now)};
+      if (!packet) return failed();
+      activeRequest=null;
+      pendingImage = {packet: packet, cached:cached};
       flush();
       shareContext(packet,now);
     } catch (e) {
-      // Keep the last confirmed picture. The watch tracks its expiry.
+      failed(); // Keep the last confirmed pet until its local expiry.
     }
   };
   try {
@@ -463,6 +471,7 @@ function cancelRequest() {
 
 Pebble.addEventListener('ready', function () {
   subscribeSky();
+  agenda.subscribe(agendaEnabled(),options.HideTitles,true);
   pendingOptions = true;
   flush();
   requestState();
@@ -512,6 +521,9 @@ Pebble.addEventListener('webviewclosed', function (event) {
       UseSeconds: fields.UseSeconds.value, SwapScreens: fields.SwapScreens.value,
       Style: modern && fields.Style ? +fields.Style.value : modern && fields.Studio ? +fields.Studio.value : options.Style,
       SecondLook: modern && fields.SecondLook ? fields.SecondLook.value === true : options.SecondLook,
+      Agenda: modern && fields.Agenda ? fields.Agenda.value === true : options.Agenda,
+      HideTitles: modern && fields.HideTitles ? fields.HideTitles.value === true : options.HideTitles,
+      Temperature: modern && fields.Temperature ? fields.Temperature.value === true : options.Temperature,
       Weather: modern && fields.Weather ? fields.Weather.value === true : options.Weather,
       Scene: scene,
       Dashboard: fields.Dashboard ? fields.Dashboard.value === true : options.Dashboard,
@@ -559,10 +571,13 @@ function applySettings(next) {
   // A scene change rides the existing preferences packet. Provider
   // callbacks alone never send a packet or cause a server fetch.
   pendingSky = !!next.APIServerUrl && next.Style === 2 && modernDial(platform()) &&
-    (pendingSky || options.Style !== 2 || options.Scene !== next.Scene || options.Weather !== next.Weather);
+    (pendingSky || options.Style !== 2 || options.Scene !== next.Scene || options.Weather !== next.Weather || options.Temperature !== next.Temperature);
+  var hadAgenda=agendaEnabled();
   revision++;
   options = next;
+  clearAgenda=clearAgenda || (hadAgenda && !agendaEnabled());
   subscribeSky();
+  agenda.subscribe(agendaEnabled(),options.HideTitles,changed);
   pendingOptions = true;
   flush();
   if (changed) requestState();
@@ -576,10 +591,12 @@ Pebble.addEventListener('configmessage', function (e) {
   if (m.type === 'load') {
     var weather = currentSky();
     e.respond(Object.assign(dialSettings(options, modern), modern ? {
+      Agenda:options.Agenda, HideTitles:options.HideTitles, Temperature:options.Temperature,
+      Degrees:Number.isInteger(weather.degrees)?weather.degrees:null,
       Style: options.Style, SecondLook: options.SecondLook, Weather: options.Weather,
       Scene: options.Scene, WeatherCode: options.Scene || weather.code, DetectedWeather: weather.code,
       Sunrise: weather.rise, Sunset: weather.set, MoonPhase: moonPhase()
-    } : {}, {
+    } : {}, modern ? agenda.preview() : {}, {
       APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID, Dashboard: options.Dashboard,
       MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
       SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory,
@@ -600,7 +617,7 @@ Pebble.addEventListener('configmessage', function (e) {
       // explicit allowlist to keep omitted options and credentials intact.
       var changes = Object.assign({}, options);
       var keys = ['MotionMode', 'UseSeconds', 'SwapScreens', 'PowerHistory', 'Dashboard'];
-      if (modern) keys.push('Style', 'SecondLook', 'Weather', 'Scene');
+      if (modern) keys.push('Style', 'SecondLook', 'Weather', 'Scene', 'Agenda', 'HideTitles', 'Temperature');
       configuration.dialFields(modern).forEach(function (field) { keys.push(field.key); });
       keys.forEach(function (key) {
         if (Object.prototype.hasOwnProperty.call(m, key)) changes[key] = m[key];

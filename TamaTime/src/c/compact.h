@@ -12,10 +12,7 @@ static void compact_header(GContext *ctx, int cx, bool round, const struct tm *t
   int width=(icon?16:0)+(count?30:0)+(icon&&count?2:0);
   const int used=width+(active ? (width ? 15 : 12) : 0);
   const int space=2*half-used;
-  const uint8_t notice=active ? sitter_notice() : 0;
-  if (active && sitter_peek()) sitter_time(date,sizeof(date),tm,space<75);
-  else if (notice) snprintf(date,sizeof(date),"%s",sitter_label(notice));
-  else {
+  {
     DialPrefs prefs=s_prefs;
     // Drop the weekday only on the narrowest Chalk chord with both battery fields.
     if (space<64 && (prefs.date==0 || prefs.date==6)) prefs.date=prefs.date==0 ? 1 : 3;

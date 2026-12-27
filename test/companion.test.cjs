@@ -16,12 +16,12 @@ const bundle = process.env.PBW_PATH && require('node:child_process').execFileSyn
   ['-p', path.resolve(process.env.PBW_PATH), 'pebble-js-app.js'], {encoding: 'utf8'});
 
 // Exercise the same Clay package loaded by the SDK. No live Pebble or server.
-function phone(saved = valid, rejectPower = false, platform = 'emery') {
+function phone(saved = valid, rejectPower = false, platform = 'emery', start = 100000) {
   const handlers = {}, sent = [], pending = [], requests = [], timers = [], logs = [], urls = [];
   const subscriptions = [];
   const store = new Map([['TAMATIME_LINK', JSON.stringify(saved)]]);
-  const keys = { RequestState: 10007, Draws: 10014 };
-  let now = 100000;
+  const keys = { RequestState: 10007, Draws: 10014, AgendaData: 10020 };
+  let now = start;
   function emit(name, event) {
     for (const fn of handlers[name] || []) fn(event);
   }
@@ -51,10 +51,10 @@ function phone(saved = valid, rejectPower = false, platform = 'emery') {
     Pebble: {
       getActiveWatchInfo() { return {platform}; },
       subscribeToSource(c) {
-        assert.equal(c.item,'location');
+        assert.ok(c.item==='location' || c.item==='event');
         const source = {config:c, stopped:false};
         subscriptions.push(source);
-        c.onData({instances:[{properties:{ condition_code:{shortText:{text:'light_rain'}} }}]});
+        if (c.item==='location') c.onData({instances:[{properties:{ condition_code:{shortText:{text:'light_rain'}} }}]});
         return {unsubscribe(){source.stopped=true;}};
       },
       addEventListener(name, fn) { (handlers[name] ||= []).push(fn); },
@@ -78,6 +78,7 @@ function phone(saved = valid, rejectPower = false, platform = 'emery') {
     vm.runInContext(bundle, ctx, {filename: 'pebble-js-app.js'});
   } else {
     modules['@rebble/clay'] = load('node_modules/@rebble/clay/src/js/index.js');
+    modules['./agenda'] = load('src/pkjs/agenda.js');
     modules['./config'] = load('src/pkjs/config.js');
     load('src/pkjs/index.js');
   }
@@ -410,7 +411,7 @@ test('v4 instant preferences and opt-in weather merge into the existing minute r
   assert.equal(p.requests.length,2);
 });
 
-test('confirmed sitter care extends only the outgoing watch packet on all platforms', () => {
+test('sitter care keeps only the standard shield context on all platforms', () => {
   const context = [1,3,4,5,21,4,0,255,255,50,0,255,255];
   const motion = [1,0,1,5,...image.slice(4)];
   const actions = ['meal','snack','game','clean','medicine','lights','discipline'];
@@ -422,7 +423,7 @@ test('confirmed sitter care extends only the outgoing watch packet on all platfo
       const sitterEvent = {action, at:0x19ffedcba01+i, ageSec:i ? 89 : 0};
       p.requests[i].respond({motion,context,sitterEvent});
       assert.deepEqual(p.sent[i+1], {MotionData:motion,
-        ContextData:[...context,i+1,1+i,0xba,0xdc,0xfe]});
+        ContextData:context});
       assert.deepEqual(JSON.parse(p.store.get('beeplet.context.v5')),
         {generation:0,at:100000+60000*i,bytes:context,profile:1});
       const view = p.config({type:'load'});
@@ -449,7 +450,7 @@ test('unconfirmed care and invalid snapshots preserve the original payload', () 
     const view = p.config({type:'load'});
     if (active) {
       assert.equal(view.pet.sitter,true);
-      assert.equal(view.pet.ending,true);
+      assert.ok(!('ending' in view.pet));
     }
     else assert.ok(!view.pet || !('sitter' in view.pet));
     p.ack();
@@ -470,12 +471,12 @@ test('unconfirmed care and invalid snapshots preserve the original payload', () 
   for (const flags of [2,4,8]) check([1,flags,...image.slice(2)],context,event,context,false);
   const sleeping = context.slice();
   sleeping[5] |= 1;
-  check(image,sleeping,event,[...sleeping,6,0,0,0,0],true);
+  check(image,sleeping,event,sleeping,true);
   assert.equal(p.timers.length,0);
   assert.equal(p.store.size,1);
 });
 
-test('queued sitter receipts expire locally without extra messages, fetches or timers', () => {
+test('queued images always ignore old sitter receipts without extra messages, fetches or timers', () => {
   const context = [1,4,3,2,12,4,0,255,255,255,255,10,0];
   const sitterEvent = {action:'game',at:0x100000001,ageSec:89};
   const slow = phone();
@@ -491,7 +492,7 @@ test('queued sitter receipts expire locally without extra messages, fetches or t
     if (delayed) p.request(1000);
     p.ack();
     const packet=p.sent.at(-1);
-    assert.deepEqual(packet.ContextData,delayed ? context : [...context,3,1,0,0,0]);
+    assert.deepEqual(packet.ContextData,context);
     assert.equal(packet.WeatherData.length,6);
     assert.equal(p.timers.length,0);
     p.nack();
@@ -531,7 +532,7 @@ test('Living World keeps six weather bytes and only shows explicitly reported fo
     const sub = p.subscriptions[0].config;
     assert.equal(sub.category,'weather');
     assert.equal(sub.limit,1);
-    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset','wind_direction','wind_speed']);
+    assert.deepEqual([...sub.properties].sort(),['condition','condition_code','sunrise','sunset','temperature','wind_direction','wind_speed']);
     for (const [i,[code,text,expected]] of cases.entries()) {
       p.request();
       const before = p.sent.length;
@@ -911,4 +912,146 @@ test('Dashboard toggle is local, clears private readings, and resets on an accou
   p.requests[1].respond({motion:image,context});
   assert.ok(!p.store.has('beeplet.context.v5'));
   assert.equal(p.requests[2].headers['x-pebble-id'],'replacement');
+});
+
+// Same documented source shapes as the built-in pypkjs Calendar plugin.
+const localTime=(h,m=0)=>+new Date(2026,2,16,h,m);
+function appointment(name,start,end,props={}) {
+  return {properties:{name:{longText:{text:name}},calendar:{shortText:{text:'Casa'}},
+    starts_at:{timestamp:{value:start/1000}},ends_at:{timestamp:{value:end/1000}},
+    all_day:{boolean:{value:false}},...props}};
+}
+function titles(bytes) {
+  const values=[];
+  let i=6;
+  for(let n=0;n<bytes[5];n++){
+    const len=bytes[i+4]&63;
+    values.push(Buffer.from(bytes.slice(i+6,i+6+len)).toString());
+    i+=6+len;
+  }
+  assert.equal(bytes.length,i);
+  return values;
+}
+const meeting=appointment('Riunione team',localTime(10),localTime(10,30));
+const lunch=appointment('Pranzo con Luca',localTime(13),localTime(13,45));
+const training=appointment('Pilates',localTime(18,30),localTime(19,30));
+
+test('Oggi uses one calendar subscription, same minute sync, three local rows and short cache confirmation',()=>{
+  for (const model of ['emery','gabbro']) {
+    const p=phone({...valid,Style:2,Agenda:true,Weather:true,Dashboard:true},false,model,localTime(9,59));
+    const [weather,calendar]=p.subscriptions.map(s=>s.config);
+    assert.equal(calendar.category,'calendar');
+    assert.equal(calendar.item,'event');
+    assert.deepEqual([...calendar.properties],['starts_at','ends_at','all_day','name','calendar']);
+    calendar.onData({instances:[training,lunch,meeting]});
+    weather.onData({instances:[{properties:{temperature:{numericValue:{unit:'°C',value:-7.4}}}}]});
+    assert.equal(p.config({type:'load'}).NextTime,'10:00');
+    assert.equal(p.sent.length,1);
+    p.ack();
+    const motion=image.concat(new Array(378).fill(0));
+    const context=[1,3,2,3,22,4,0,255,255,255,255,60,0];
+    p.requests[0].respond({motion,context});
+    const packet=p.sent.at(-1), a=packet.AgendaData;
+    assert.deepEqual(a.slice(0,6),[1,125,26,3,16,3]);
+    assert.deepEqual(titles(a),['Riunione team','Pranzo con Luca','Pilates']);
+    assert.equal(packet.WeatherData[6],93);
+    assert.equal(packet.MotionData.length,448);
+    assert.ok(1+Object.values(packet).reduce((n,b)=>n+b.length+7,0)<=640);
+    p.ack();
+    p.request(60000,{RequestState:1,AgendaData:1});
+    p.requests[1].respond({motion,context});
+    assert.deepEqual(p.sent.at(-1).AgendaData,[2,125]);
+    assert.equal(p.config({type:'load'}).NextTime,'13:00');
+    p.ack();
+    p.request();
+    p.requests[2].respond({motion,context});
+    assert.equal(p.sent.at(-1).AgendaData[0],1,'watch lost its cache');
+    p.ack();
+    assert.equal(p.requests.length,3);
+    assert.equal(p.sent.length,4);
+    assert.equal(p.timers.length,0);
+    assert.doesNotMatch(JSON.stringify([[...p.store],p.logs,p.requests,p.urls]),/Riunione|Pilates|Pranzo/);
+    assert.equal(p.config({type:'look',HideTitles:true}).ok,true);
+    assert.equal(p.subscriptions[1].stopped,true);
+    assert.deepEqual(p.sent.at(-1).AgendaData,[0]);
+    p.ack();
+    const privacy=p.subscriptions[2].config;
+    assert.deepEqual([...privacy.properties],['starts_at','ends_at','all_day']);
+    privacy.onData({instances:[meeting,lunch]});
+    calendar.onData({instances:[training]});
+    assert.equal(p.config({type:'load'}).NextTitle,'Impegno privato');
+    p.request();
+    p.requests[3].respond({motion,context});
+    assert.deepEqual(titles(p.sent.at(-1).AgendaData),['Impegno privato','Impegno privato']);
+    p.nack();
+    privacy.onError({code:'denied'});
+    p.timers.shift()();
+    assert.deepEqual(p.sent.at(-1).AgendaData,[0]);
+    assert.equal(p.config({type:'load'}).AgendaStatus,'error');
+    p.ack();
+    p.config({type:'look',Agenda:false});
+    assert.deepEqual(p.sent.at(-1).AgendaData,[0]);
+    assert.equal(p.subscriptions[2].stopped,true);
+    assert.equal(p.requests.length,4);
+  }
+});
+
+test('Calendar ignores all-day events, invalid rows, other dates, cancelled and declined signals',()=>{
+  const p=phone({...valid,Agenda:true},false,'gabbro',localTime(10,1));
+  p.ack();
+  const api=p.subscriptions[0].config;
+  const yes={boolean:{value:true}};
+  const long='Caffè e tè    '+('è'.repeat(35));
+  const items=[{},null,meeting,appointment('all',localTime(11),localTime(12),{all_day:yes}),
+    appointment('reject',localTime(11),localTime(12),{declined:yes}),
+    appointment('yesterday',localTime(-1),localTime(11)),
+    appointment('bad',localTime(11),localTime(11)),appointment('cancel',localTime(11),localTime(12),{cancelled:yes}),
+    appointment('domani',localTime(25),localTime(26)),appointment(long,localTime(12),localTime(14)),
+    appointment('Secret',localTime(12),localTime(13),{private:yes})];
+  api.onData({instances:items,validUntilMs:localTime(10,2)});
+  p.requests[0].respond({motion:image});
+  const a=p.sent.at(-1).AgendaData,t=titles(a);
+  assert.equal(a[1],60);
+  assert.equal(a[6+6+13+5],1);
+  assert.equal(t[0],'Riunione team');
+  assert.match(t[1],/^Caffè e tè è+/);
+  assert.doesNotMatch(t[1],/�/);
+  assert.equal(t[2],'Impegno privato');
+  p.ack();
+  p.request();
+  p.requests[1].respond({motion:image});
+  assert.deepEqual(p.sent.at(-1).AgendaData,[0]);
+  p.ack();
+  api.onData({instances:[meeting]});
+  assert.equal(p.config({type:'load'}).NextTime,'Ora');
+  api.onData({instances:[]});
+  assert.equal(p.config({type:'load'}).AgendaStatus,'empty');
+  api.onData({instances:[lunch]});
+  p.request();
+  p.requests.at(-1).respond({},503);
+  assert.deepEqual(Object.keys(p.sent.at(-1)),['AgendaData']);
+  assert.deepEqual(titles(p.sent.at(-1).AgendaData),['Pranzo con Luca']);
+  assert.equal(p.timers.length,0);
+});
+
+test('Calendar is opt-in and absent on Originale and compact models, temperature uses existing source',()=>{
+  for(const [model,style] of [['emery',0],['gabbro',0],['aplite',1],['basalt',1],['flint',2],['chalk',2],['diorite',1]]){
+    const p=phone({...valid,Style:style,Agenda:true},false,model);
+    assert.equal(p.subscriptions.length,0);
+    assert.ok(!('AgendaData' in p.sent[0]));
+  }
+  const p=phone({...valid,Style:2,Weather:true});
+  assert.equal(p.subscriptions.length,1);
+  const meteo=p.subscriptions[0].config;
+  p.ack();
+  for(const [n,[value,unit,expected]] of [[0,'°C',100],[101,'°F',201],[24,'',null],[24,'°K',null],[null,'°C',null],[89,'°C',null]].entries()){
+    if(n) p.request();
+    meteo.onData({instances:[{properties:{temperature:{numericValue:{value,unit}}}}]});
+    p.requests.at(-1).respond({motion:image});
+    assert.equal(p.sent.at(-1).WeatherData[6]??null,expected);
+    p.ack();
+  }
+  p.config({type:'look',Temperature:false});
+  assert.equal(p.sent.at(-1).WeatherData.length,6);
+  assert.equal(p.timers.length,0);
 });
