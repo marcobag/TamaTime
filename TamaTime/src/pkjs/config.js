@@ -67,7 +67,7 @@ module.exports = function (settings, modern, light) {
         },
         {type:'toggle',messageKey:'SecondLook',label:'Dettagli al gesto',defaultValue:settings.SecondLook},
         {type:'toggle',messageKey:'Agenda',label:'Prossimo appuntamento',defaultValue:settings.Agenda,
-         description:'In Studio e Living World. Autorizza Calendario in Pebble. Solo i titoli lunghi scorrono. Con un gesto il pet lascia spazio all’agenda.'},
+         description:'In Studio e Living World. Autorizza Calendario in Pebble. Il quadrante mostra il prossimo impegno. Al gesto leggi prima quello in corso e poi il prossimo. Scorrono solo i titoli lunghi.'},
         {type:'toggle',messageKey:'HideTitles',label:'Nascondi i titoli',defaultValue:settings.HideTitles},
         {type:'toggle',messageKey:'Temperature',label:'Temperatura nel paesaggio',defaultValue:settings.Temperature},
         {type:'toggle',messageKey:'Weather',label:'Meteo Pebble in Living World',defaultValue:settings.Weather,

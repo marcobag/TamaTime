@@ -84,6 +84,24 @@ function subscribe(enabled, hide, restart) {
   } catch (e) { error(); }
 }
 
+function snapshotTTL(now) {
+  return Math.min(125,Math.floor((until-now)/1000));
+}
+
+// A shorter meeting can temporarily cover a longer one. Only reserve a
+// packet slot if the watch could show the older event before this snapshot
+// expires. Keep the first upcoming event and its real simultaneous count.
+function resumeEvent(first, now, deadline, active, next) {
+  var at=active.end, fallback=null;
+  if (next[0] && next[0].start<=at) at=Math.max(at,next[0].end);
+  if (at>=deadline || (next[1] && next[1].start<=at)) return null;
+  for (var i=0; i<rows.length && rows[i].start<=now; ++i) {
+    var e=rows[i];
+    if (e.start>=first && e.end>at && (!fallback || fallback.start<e.start)) fallback=e;
+  }
+  return fallback;
+}
+
 function today(now) {
   var date=new Date(now), y=date.getFullYear(), m=date.getMonth(), d=date.getDate();
   var first=+new Date(y,m,d), tomorrow=+new Date(y,m,d+1);
@@ -96,25 +114,32 @@ function today(now) {
     if (e.start<=now) {
       if (!active || active.start<e.start) active=e;
     } else {
-      if (next.length===3 && e.start>next[2].start) break;
+      if (next.length>=3 && e.start>next[2].start) break;
       next.push(e);
     }
   }
   if (active) matches.push(active);
-  return matches.concat(next).slice(0,3).map(function(e) {
+  matches=matches.concat(next).slice(0,3);
+  if (active) {
+    var deadline=Math.min(tomorrow,now+snapshotTTL(now)*1000);
+    var fallback=resumeEvent(first,now,deadline,active,next);
+    if (fallback) matches.splice(2,1,fallback);
+  }
+  return matches.map(function(e) {
     var start=new Date(e.start), end=new Date(e.end);
     var a=start.getHours()*60+start.getMinutes();
     var b=end.getHours()*60+end.getMinutes()+(e.end>=tomorrow?1440:0);
     var extra=0;
     for (var j=0; j<next.length && next[j].start<=e.start; ++j)
       if (next[j].start===e.start && next[j]!==e) ++extra;
-    return {start:a,end:Math.max(a+1,b),title:e.title,color:e.color,extra:Math.min(99,extra),active:e===active};
+    return {start:a,end:Math.max(a+1,b),title:e.title,color:e.color,extra:Math.min(99,extra),active:e.start<=now};
   });
 }
 
 function preview() {
   var items=today(Date.now());
-  var e=items[0] && items[0].active && items[1] ? items[1] : items[0];
+  var e=items[0];
+  if (e && e.active && items[1] && !items[1].active) e=items[1];
   return {AgendaStatus:status!=='ok'?status:Date.now()>=until?'waiting':e?'ok':'empty',
     NextTime:!e?'':e.active?'Ora':('0'+Math.floor(e.start/60)).slice(-2)+':'+('0'+e.start%60).slice(-2),
     NextColor:e?e.color:3,NextTitle:e?e.title:''};
@@ -146,7 +171,7 @@ function titleBytes(s) {
 // only if the watch confirmed it still has the previous one in RAM.
 function packet(cached) {
   var now=Date.now(), date=new Date(now), items=today(now);
-  var ttl=Math.min(125,Math.floor((until-now)/1000));
+  var ttl=snapshotTTL(now);
   if (!items.length || ttl<1) return [0];
   var out=[1,ttl,date.getFullYear()-2000,date.getMonth()+1,date.getDate(),items.length];
   items.forEach(function(e) {

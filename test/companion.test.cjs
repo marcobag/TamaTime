@@ -996,6 +996,76 @@ test('Oggi uses one calendar subscription, same minute sync, three local rows an
   }
 });
 
+test('Oggi can resume an overlapping event locally without dropping the next start or leaking its title',()=>{
+  const end=localTime(10,15);
+  const brief=appointment('Breve',localTime(10),end);
+  const earlier=appointment('Riservato',localTime(9),localTime(11),{private:{boolean:{value:true}}});
+  const other=appointment('Altro',localTime(13),localTime(14));
+  for (const hidden of [false,true]) {
+    const p=phone({...valid,Agenda:true,HideTitles:hidden},false,'emery',end-5000);
+    p.ack();
+    p.subscriptions[0].config.onData({instances:[brief,lunch,other,earlier,training]});
+    const preview=p.config({type:'load'});
+    assert.equal(preview.NextTime,'13:00');
+    assert.equal(preview.NextTitle,hidden?'Impegno privato':'Pranzo con Luca');
+    p.requests[0].respond({motion:image});
+    const a=p.sent.at(-1).AgendaData;
+    assert.deepEqual(titles(a),hidden?Array(3).fill('Impegno privato'):['Breve','Pranzo con Luca','Impegno privato']);
+    const second=12+(a[10]&63), third=second+6+(a[second+4]&63);
+    assert.equal(a[second+5],1,'simultaneous start still counted');
+    assert.deepEqual(a.slice(third,third+4),[28,2,148,2]); // 09:00 to 11:00
+    assert.equal(a[third+4]>>6,3);
+    assert.equal(a[third+5],0);
+    assert.equal(p.requests.length,1);
+    assert.equal(p.timers.length,0);
+    assert.doesNotMatch(JSON.stringify([[...p.store],p.logs,p.requests,p.urls,preview]),/Riservato/);
+  }
+});
+
+test('Oggi preview keeps the current event when the only other row is a recovery candidate',()=>{
+  const end=localTime(10,15);
+  const p=phone({...valid,Agenda:true},false,'gabbro',end-65000);
+  p.ack();
+  p.subscriptions[0].config.onData({instances:[
+    appointment('Passato',localTime(-1),localTime(14)),
+    appointment('Lungo',localTime(8),localTime(12)),
+    appointment('Laboratorio',localTime(9),localTime(11)),
+    appointment('Breve',localTime(10),end),
+    appointment('Finisce insieme',localTime(9,30),end)
+  ]});
+  p.requests[0].respond({motion:image});
+  assert.deepEqual(titles(p.sent.at(-1).AgendaData),['Breve','Laboratorio']);
+  const preview=p.config({type:'load'});
+  assert.equal(preview.NextTime,'Ora');
+  assert.equal(preview.NextTitle,'Breve');
+  p.ack();
+  p.request(60000,{RequestState:1,AgendaData:1});
+  p.requests[1].respond({motion:image});
+  assert.deepEqual(p.sent.at(-1).AgendaData,[2,125]);
+  p.ack();
+  p.request();
+  assert.equal(p.config({type:'load'}).NextTitle,'Laboratorio');
+  p.requests[2].respond({motion:image});
+  assert.deepEqual(titles(p.sent.at(-1).AgendaData),['Laboratorio']);
+});
+
+test('Oggi keeps the second future event when the earlier one cannot resume within the TTL',()=>{
+  const end=localTime(10,15);
+  const brief=appointment('Breve',localTime(10),end);
+  const earlier=appointment('Lungo',localTime(9),localTime(11));
+  for (const [at,expiry,next] of [
+    [end-125000,null,lunch],
+    [end-60000,end,lunch],
+    [end-60000,null,appointment('Inizia subito',end,localTime(11))]
+  ]) {
+    const p=phone({...valid,Agenda:true},false,'emery',at);
+    p.ack();
+    p.subscriptions[0].config.onData({instances:[brief,next,earlier,training],validUntilMs:expiry});
+    p.requests[0].respond({motion:image});
+    assert.deepEqual(titles(p.sent.at(-1).AgendaData),['Breve',next.properties.name.longText.text,'Pilates']);
+  }
+});
+
 test('Calendar ignores all-day events, invalid rows, other dates, cancelled and declined signals',()=>{
   const p=phone({...valid,Agenda:true},false,'gabbro',localTime(10,1));
   p.ack();

@@ -7,7 +7,7 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 6.1
+## Beeplet 6.2
 
 Upgrade only **Beeplet** in place. The watchface UUID, the existing
 AppMessage keys, server connection, saved preferences and Beeplet Care
@@ -24,13 +24,14 @@ the watchface. Seconds are off by default and a 5.6 opt-in carries over.
    only and displays *Impegno privato*. Originale and compact models
    never subscribe. No extra calendar app or server integration is needed.
 3. Enable **Dettagli al gesto** to replace the pet temporarily with a
-   larger agenda. Date, shield, battery, clock and the next start time
-   stay in place. The first row shows the next event and how soon it
-   starts. The second shows the active event, its end in parentheses,
-   minutes remaining and a progress bar. When free, you see the next
-   two events. If only one remains the spare row shows available pet
-   details. An empty day leaves room for hunger, happiness, age, weight
-   and outdoor temperature when available.
+   larger agenda. Date, shield, battery and the clock stay in place.
+   The first row shows the active event with its end in parentheses,
+   time remaining and a progress bar. The next appointment follows.
+   When free, you see the next two events in chronological order.
+   With two events, the default footer keeps just alerts. Choose
+   **Preferisci i cuori** for hearts. If only one event remains, the
+   spare row shows available pet details. An empty day leaves room for
+   hunger, happiness, age, weight and outdoor temperature when available.
 4. For outdoor temperature enable **Meteo locale** and **Temperatura nel
    cielo** in Living World. The unit comes from the same Pebble weather
    location. If the temperature overlaps the pet, the pet takes priority.
@@ -39,13 +40,20 @@ the watchface. Seconds are off by default and a 5.6 opt-in carries over.
 The next timed event stays visible all day until its start. At that
 minute the watch advances locally. During the last event *Ora* marks
 the active title. Once the day is clear the large clock returns.
-A short timestamp uses the watch's 12/24 hour setting. Simultaneous
-starts get a count. Accent colors are derived from the calendar name.
+Times use the selected 12/24 hour format. On a gesture, a future event
+within an hour shows a countdown. Later appointments show their time
+range when possible. *A seguire* marks a back-to-back start and
+*Si sovrappone* an overlap. The watch measures the available space and
+keeps the absolute time first. The +N count excludes simultaneous starts
+already on screen. Accent colors are derived from the calendar name.
+If a short meeting interrupts a longer one, the watch can resume the
+longer one locally when the data source supplies both events.
 
 Only overflowing titles move. The regular view repeats a long title
 with a rest at both ends, including for a future event. The expanded
-view plays long titles once in order, then closes after 5 to 12.3 seconds
-depending on their widths. A second gesture after two seconds closes it
+view plays long titles once from top to bottom. Before the second starts
+moving the first returns to its beginning. The agenda closes after 5 to
+12.75 seconds depending on title widths. A second gesture after two seconds closes it
 early. Pet playback pauses while hidden. In gesture mode the walk starts
 when the pet returns.
 
@@ -311,7 +319,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 6.1 keeps the watchface UUID and phone profile key from versions 2 to 6.0. **Storico batteria**
+Beeplet 6.2 keeps the watchface UUID and phone profile key from versions 2 to 6.1. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge

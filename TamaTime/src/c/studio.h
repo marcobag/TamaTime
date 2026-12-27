@@ -80,7 +80,8 @@ static void studio_draw(GContext *ctx, GRect view, const struct tm *tm, bool lcd
     }
     if (g.footer>=0 && (show || attention || s_detail[6] || stale || paused ||
         (s_detail[5]&1) || celebrate() || (pair16(s_detail+9)>0 && pair16(s_detail+9)<=120)))
-      status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,tm,show && can_peek());
+      status_strip(ctx,cx,top+g.footer,configured,stale,paused,attention,tm,
+                   show && agenda_rows(&plan).second!=NULL);
     return;
   }
   bool night=false;

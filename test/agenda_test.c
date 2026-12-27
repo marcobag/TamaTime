@@ -7,6 +7,7 @@
 static time_t clock_s=1000;
 #define time(ptr) clock_s
 #include "../TamaTime/src/c/agenda.h"
+#include "../TamaTime/src/c/agenda_view.h"
 #undef time
 
 static struct tm date={.tm_year=126,.tm_mon=2,.tm_mday=16};
@@ -30,7 +31,34 @@ int main(void) {
     assert(p.next==(m<600?e:m<780?e+1:m<1110?e+2:NULL));
     assert(p.after==(m<600?e+1:m<780?e+2:NULL));
     assert(p.now==(m>=600&&m<630?e:m>=780&&m<825?e+1:m>=1110&&m<1170?e+2:NULL));
+    AgendaRows r=agenda_rows(&p);
+    assert(dial_event(&p)==(p.next?p.next:p.now));
+    assert(r.first==(p.now?p.now:p.next));
+    assert(r.second==(p.now?p.next:p.after));
+    assert(!r.second || (r.first && r.first->start<=r.second->start));
+    assert(!r.first_more && !r.second_more);
   }
+  AgendaLabel l=agenda_label(e,NULL,608,true,0);
+  assert(!strcmp(l.clock,"Ora (10:30)") && !strcmp(l.note,"altri 22 min"));
+  l=agenda_label(e,NULL,629,false,0);
+  assert(!strcmp(l.clock,"Ora (10:30 AM)") && !strcmp(l.note,"1 min"));
+  l=agenda_label(e+1,e,608,true,0);
+  assert(!strcmp(l.clock,"13:00 - 13:45") && !*l.note);
+  l=agenda_label(e+1,NULL,608,false,0);
+  assert(!strcmp(l.clock,"1:00 PM - 1:45 PM") && !*l.note);
+  l=agenda_label(e+1,NULL,750,true,0);
+  assert(!strcmp(l.clock,"13:00") && !strcmp(l.note,"tra 30 min"));
+  DayEvent adjacent={.start=630,.end=700};
+  l=agenda_label(&adjacent,e,615,true,0);
+  assert(!strcmp(l.note,"A seguire"));
+  adjacent.start=629;
+  l=agenda_label(&adjacent,e,615,true,1);
+  assert(!strcmp(l.clock,"10:29  +1") && !strcmp(l.note,"Si sovrappone"));
+  DayEvent night={.start=1380,.end=1475};
+  l=agenda_label(&night,NULL,1140,true,0);
+  assert(!strcmp(l.clock,"23:00"));
+  l=agenda_label(&night,NULL,1410,false,0);
+  assert(!strcmp(l.clock,"Ora (12:35 AM)") && !strcmp(l.note,"1 h 05 min"));
   ++date.tm_mday;
   assert(!at(100).next);
   --date.tm_mday;
@@ -38,6 +66,18 @@ int main(void) {
   e[1].extra=1;
   e[2].start=e[1].start;
   assert(at(700).simultaneous==1 && at(700).now==e && at(700).next==e+1);
+  DayPlan overlap=at(700);
+  assert(agenda_rows(&overlap).second_more==1 && agenda_rows(&overlap).second==e+1);
+  assert(!agenda_rows(&overlap).first_more);
+  DayPlan early=at(550);
+  assert(!agenda_rows(&early).first_more && agenda_rows(&early).second_more==1);
+  e[0].end=630;
+  DayPlan together=at(700);
+  assert(together.simultaneous==1 && agenda_rows(&together).first_more==0);
+  assert(agenda_rows(&together).first==e+1 && agenda_rows(&together).second==e+2);
+  together.simultaneous=2;
+  assert(agenda_rows(&together).first_more==1 && !agenda_rows(&together).second_more);
+  e[0].end=900;
   assert(at(780).now==e+1 && !at(780).next);
   assert(at(825).now==e+2 && !at(825).next);
   uint8_t heartbeat[]={2,60};

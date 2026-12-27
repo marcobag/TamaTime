@@ -1,6 +1,7 @@
 #ifndef BEEPLET_AGENDA_DRAW_H
 #define BEEPLET_AGENDA_DRAW_H
 #include "agenda_motion.h"
+#include "agenda_view.h"
 
 // Cache widths by slot, never a second copy of an event name. Ordinary
 // cache confirmations preserve the reading position on minute boundaries.
@@ -9,6 +10,9 @@ static int s_title_slot=-1;
 static uint32_t s_title_epoch, s_reading_elapsed;
 static unsigned s_reading_wait;
 static AppTimer *s_title_timer;
+static AgendaLabel s_agenda_labels[2];
+static unsigned s_reading_rows;
+static int s_label_minute=-1;
 
 static uint32_t reading_ms(void) {
   time_t seconds;
@@ -21,6 +25,8 @@ static void reset_titles(void) {
   cancel_timer(&s_title_timer);
   s_reading_wait=0;
   s_title_slot=-1;
+  s_reading_rows=0;
+  s_label_minute=-1;
   memset(s_title_width,0,sizeof(s_title_width));
 }
 
@@ -72,6 +78,12 @@ static void draw_title(GContext *ctx,const DayEvent *event,int x,int y,int width
   const int w=title_width(event,expanded);
   const int h=expanded?30:20;
   graphics_context_set_text_color(ctx,GColorWhite);
+  if (expanded && !offset && w>width) {
+    // At rest use the system's ellipsis rather than a cut-off glyph.
+    graphics_draw_text(ctx,event->title,title_font(true),GRect(x,y,width,h),
+                       GTextOverflowModeTrailingEllipsis,GTextAlignmentLeft,NULL);
+    return;
+  }
   graphics_draw_text(ctx,event->title,title_font(expanded),GRect(x-offset,y,w+4,h),
                      GTextOverflowModeTrailingEllipsis,GTextAlignmentLeft,NULL);
   if (offset>0) block(ctx,0,y+2,x,h-1,GColorBlack);
@@ -83,29 +95,12 @@ static GColor agenda_ink(const DayEvent *event) {
     event->color==2 ? GColorFromHEX(0xAAAAFF) : GColorLightGray;
 }
 
-static void agenda_time(char *out,size_t cap,int minute,bool h24) {
-  int m=minute%1440;
-  if (h24) snprintf(out,cap,"%02d:%02d",m/60,m%60);
-  else snprintf(out,cap,"%d:%02d %s",(m/60+11)%12+1,m%60,m<720?"AM":"PM");
-}
-
-static void relative_time(char *out,size_t cap,int minutes) {
-  if (minutes<60) snprintf(out,cap,"tra %d min",minutes);
-  else if (minutes%60) snprintf(out,cap,"tra %dh %02d",minutes/60,minutes%60);
-  else snprintf(out,cap,"tra %dh",minutes/60);
-}
-
 static int reading_half(bool round) { return round ? 95 : 90; }
 
 static int expanded_extra(const DayEvent *e,bool round) {
   if (!e) return 0;
   int overflow=title_width(e,true)-(2*reading_half(round)-9);
   return overflow>0 ? overflow : 0;
-}
-
-static const DayEvent *first_row(const DayPlan *p) { return p->next ? p->next : p->now; }
-static const DayEvent *second_row(const DayPlan *p) {
-  return !p->next ? NULL : p->now ? p->now : p->after;
 }
 
 static unsigned prepare_reading(void) {
@@ -115,13 +110,14 @@ static unsigned prepare_reading(void) {
   time_t now=time(NULL);
   DayPlan p=agenda_today(localtime(&now));
   bool round=layer_get_bounds(s_dial).size.w==260;
-  return detail_duration(expanded_extra(first_row(&p),round),expanded_extra(second_row(&p),round));
+  AgendaRows r=agenda_rows(&p);
+  return detail_duration(expanded_extra(r.first,round),expanded_extra(r.second,round));
 }
 
 static void inline_event(GContext *ctx,int cx,int y,bool round,const DayPlan *plan,bool h24) {
-  const DayEvent *event=first_row(plan);
+  const DayEvent *event=dial_event(plan);
   const int half=reading_half(round), left=cx-half;
-  const int clock_width=h24?46:65;
+  const int clock_width=!plan->next?34:h24?46:65;
   const int x=left+9+clock_width;
   const int width=cx+half-x-(plan->simultaneous?28:0);
   uint32_t now=reading_ms();
@@ -146,30 +142,39 @@ static void inline_event(GContext *ctx,int cx,int y,bool round,const DayPlan *pl
   }
 }
 
-// The first appointment remains on the same axis as its compact time.
-// The second row is the current event, or the one following the next.
-static void expanded_row(GContext *ctx,int cx,int y,bool round,const DayEvent *event,
-                         int minute,bool current,bool h24,int offset,int extra) {
-  int half=reading_half(round),left=cx-half,x=left+9,width=2*half-9;
-  char clock[28],time_str[12],relative[24];
-  GColor ink=agenda_ink(event);
-  agenda_time(time_str,sizeof(time_str),current?event->end:event->start,h24);
-  if (current) {
-    snprintf(clock,sizeof(clock),"Ora (%s)",time_str);
-    int end=event->end-minute;
-    if (end<60) snprintf(relative,sizeof(relative),"%d min",end);
-    else if (end%60) snprintf(relative,sizeof(relative),"%dh %02d",end/60,end%60);
-    else snprintf(relative,sizeof(relative),"%dh",end/60);
-  } else {
-    if (extra) snprintf(clock,sizeof(clock),"%s  +%d",time_str,extra);
-    else snprintf(clock,sizeof(clock),"%s",time_str);
-    relative_time(relative,sizeof(relative),event->start-minute);
+static int agenda_label_width(const char *text) {
+  return graphics_text_layout_get_content_size(text,title_font(false),
+      GRect(0,0,320,24),GTextOverflowModeTrailingEllipsis,GTextAlignmentLeft).w;
+}
+
+// Measure once per minute or data change. Keep the primary time intact
+// even on a narrow 12-hour dial with a simultaneous-event count.
+static AgendaLabel fit_agenda_label(const DayEvent *event,const DayEvent *previous,
+                                    int minute,bool h24,unsigned more,int width) {
+  AgendaLabel l=agenda_label(event,previous,minute,h24,more);
+  l.clock_width=agenda_label_width(l.clock)+3;
+  int available=width-l.clock_width-5;
+  if (*l.note && agenda_label_width(l.note)+3>available) {
+    if (event->start<=minute && event->end-minute<60)
+      snprintf(l.note,sizeof(l.note),"%d min",event->end-minute);
+    else if (previous && event->start<previous->end)
+      snprintf(l.note,sizeof(l.note),"Conflitto");
+    if (agenda_label_width(l.note)+3>available) *l.note=0;
   }
+  return l;
+}
+
+static void expanded_row(GContext *ctx,int cx,int y,bool round,const DayEvent *event,
+                         int minute,const AgendaLabel *l,int offset) {
+  int half=reading_half(round),left=cx-half,x=left+9,width=2*half-9;
+  GColor ink=agenda_ink(event);
   draw_title(ctx,event,x,y+18,width,2*cx,true,offset);
   block(ctx,left,y+6,3,38,ink);
-  label(ctx,clock,ink,GRect(x,y,h24?92:103,22),GTextAlignmentLeft);
-  label(ctx,relative,GColorLightGray,GRect(cx+half-77,y,77,22),GTextAlignmentRight);
-  if (current) {
+  label(ctx,l->clock,ink,GRect(x,y,l->clock_width,22),GTextAlignmentLeft);
+  int gap=l->clock_width+5;
+  if (*l->note)
+    label(ctx,l->note,GColorLightGray,GRect(x+gap,y,width-gap,22),GTextAlignmentRight);
+  if (event->start<=minute) {
     int w=(minute-event->start)*width/(event->end-event->start);
     block(ctx,x,y+50,width,2,GColorDarkGray);
     if (w) block(ctx,x,y+50,w,2,ink);
@@ -179,7 +184,10 @@ static void expanded_row(GContext *ctx,int cx,int y,bool round,const DayEvent *e
 static void agenda_draw(GContext *ctx,int cx,int top,const struct tm *tm,
                         const DayPlan *plan,bool round,bool large,bool h24,bool seconds,GColor tint,
                         bool expanded) {
-  const int y=top+(round?(large?59:73):(large?63:80));
+  // The compact line follows the clock. The two expanded rows use the
+  // full safe area between the clock and any permitted bottom alert.
+  const int compact_y=round?(large?59:73):(large?63:80);
+  const int y=top+(expanded?(round || !large?85:79):compact_y);
   const int start=top+(round?33:large?24:27);
   const int cw=round ? (!large && (seconds || !h24)?4:5) : large?5:6;
   const int ch=round?(large?3:4):(large?4:5);
@@ -189,22 +197,33 @@ static void agenda_draw(GContext *ctx,int cx,int top,const struct tm *tm,
   dial_clock(ctx,tm,cx,start,cw,ch,h24,s_prefs.leading_zero,seconds,tint);
   if (!expanded) return;
   const int minute=tm->tm_hour*60+tm->tm_min;
-  const DayEvent *a=first_row(plan),*b=second_row(plan);
-  const int first=expanded_extra(a,round);
-  const unsigned step=saving_power()?450:135;
-  uint32_t elapsed=s_reading_elapsed;
-  TitleFrame fa=title_frame(first,elapsed,true,700,step);
-  TitleFrame fb=title_frame(expanded_extra(b,round),elapsed,true,title_start(first),step);
-  expanded_row(ctx,cx,y,round,a,minute,a==plan->now,h24,fa.offset,plan->simultaneous);
-  int y2=top+(round?139:large?131:141);
+  AgendaRows r=agenda_rows(plan);
+  const DayEvent *a=r.first,*b=r.second;
+  unsigned key=(a-s_day.events+1)*4+(b?b-s_day.events+1:0);
+  if (s_reading_rows!=key) {
+    // A minute boundary can change the visible pair while the wrist is
+    // raised. Never carry the previous title's offset into a new one.
+    cancel_timer(&s_title_timer);
+    s_reading_rows=key;
+    s_reading_elapsed=s_reading_wait=0;
+    s_label_minute=-1;
+  }
+  if (s_label_minute!=minute) {
+    int width=2*reading_half(round)-9;
+    s_agenda_labels[0]=fit_agenda_label(a,NULL,minute,h24,r.first_more,width);
+    if (b) s_agenda_labels[1]=fit_agenda_label(b,a,minute,h24,r.second_more,width);
+    s_label_minute=minute;
+  }
+  AgendaFrame f=reading_frame(expanded_extra(a,round),expanded_extra(b,round),
+                              s_reading_elapsed,saving_power()?450:135);
+  expanded_row(ctx,cx,y,round,a,minute,&s_agenda_labels[0],f.first);
+  int y2=top+(round?158:150);
   if (b) {
-    expanded_row(ctx,cx,y2,round,b,minute,b==plan->now,h24,fb.offset,0);
+    expanded_row(ctx,cx,y2,round,b,minute,&s_agenda_labels[1],f.second);
   } else {
     // When only one appointment remains use the second slot for vitals.
     glance_vitals(ctx,cx,y2+1,round,can_peek());
   }
-  unsigned wait=fa.wait;
-  if (!wait || (fb.wait && fb.wait<wait)) wait=fb.wait;
-  title_update(wait,true);
+  title_update(f.wait,true);
 }
 #endif

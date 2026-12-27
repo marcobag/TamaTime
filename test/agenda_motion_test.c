@@ -47,16 +47,21 @@ static unsigned pass(int pixels, bool detail, unsigned start, unsigned cadence) 
 static void pair(int first, int second, unsigned cadence) {
   const unsigned a = title_start(0), b = title_start(first);
   const unsigned close = detail_duration(first, second);
-  assert(a == 700);
-  assert(b == (first > 0 ? a + title_duration(first, true) + 650 : a));
-  assert(close >= 5000 && close <= 12300);
+  assert(a == 900);
+  assert(b == (first > 0 ? a + title_duration(first, true) + 900 : a));
+  assert(close >= 5000 && close <= 12750);
   assert(close >= a + title_duration(first, true) + 950);
   if (second > 0) assert(close >= b + title_duration(second, true) + 950);
   // Sample all millisecond boundaries, including late callbacks. Only one
-  // title may be moving, and each must stay at the end until dismissal.
+  // title may move. Restore the first before starting a long second.
   for (unsigned t = 0; t <= close; t++) {
     TitleFrame x = title_frame(first, t, true, a, cadence);
     TitleFrame y = title_frame(second, t, true, b, cadence);
+    AgendaFrame f=reading_frame(first,second,t,cadence);
+    assert(f.first==((second>0 && t>=b) ? 0 : x.offset));
+    assert(f.second==y.offset);
+    assert(!f.first || !f.second);
+    if (t>=close-950) assert(!f.wait);
     if (t < b) assert(y.offset == 0);
     if (t >= b && first > 0) assert(x.offset == first && !x.wait);
     if (t >= close - 950) {
@@ -82,7 +87,7 @@ int main(void) {
     }
   }
   assert(detail_duration(0, 0) == 5000);
-  assert(detail_duration(1024, 1024) == 12300);
+  assert(detail_duration(1024, 1024) == 12750);
   pair(0, 0, 135);
   pair(0, 210, 135);
   pair(340, 0, 450);

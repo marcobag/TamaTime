@@ -323,7 +323,7 @@ function updateControls(look) {
   $('agendaStatus').textContent = look.Agenda ? agendaMessages[sampleAgenda.status] || agendaMessages.waiting : '';
   $('agendaStatus').className = ['error','unsupported'].includes(sampleAgenda.status) ? 'error' : '';
   $('glanceHelp').textContent = look.Agenda && look.Style ?
-    'Un gesto sostituisce il pet con l’agenda. I titoli scorrono uno alla volta, con gli orari fermi. La vista dura almeno 5 secondi. Dopo 2 secondi puoi chiuderla con un altro gesto.' :
+    'Sul quadrante vedi il prossimo impegno. Al gesto leggi prima quello in corso, poi il prossimo. Se sei libero, vedi i primi due in programma. Dopo 2 secondi puoi tornare al pet con un altro gesto.' :
     'Un gesto sostituisce il pet con i suoi bisogni per 5 secondi. Poi riprende il movimento scelto.';
   $('lowPowerRow').hidden = !look.UseSeconds;
   $('dateLanguageRow').hidden = ![0,1,2,6].includes(look.DateView);
@@ -675,7 +675,7 @@ function preview(look) {
     const sx=round ? (!big && (seconds || h12) ? 4 : 5) : big ? 5 : 6;
     clock(round?33:big?24:27,sx,round?(big?3:4):(big?4:5),'white',mint);
     const half=round?95:90, left=cx-half, row=round?(big?59:73):(big?63:80);
-    const tint=look.HideTitles?'#aaa':sampleAgenda.color || '#5af', start=left+9+(h12?65:46);
+    const tint=look.HideTitles?'#aaa':sampleAgenda.color || '#5af', start=left+9+(sampleAgenda.time==='Ora'?34:h12?65:46);
     let when=sampleAgenda.time;
     if (h12 && when!=='Ora') {
       const hour=+when.slice(0,2);
