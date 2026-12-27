@@ -7,7 +7,7 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 6.0
+## Beeplet 6.1
 
 Upgrade only **Beeplet** in place. The watchface UUID, the existing
 AppMessage keys, server connection, saved preferences and Beeplet Care
@@ -23,14 +23,14 @@ the watchface. Seconds are off by default and a 5.6 opt-in carries over.
    Calendar is optional and starts off. **Nascondi titoli** requests times
    only and displays *Impegno privato*. Originale and compact models
    never subscribe. No extra calendar app or server integration is needed.
-3. Enable **Dettagli al gesto** to show the current title followed by the
-   end time in parentheses for five seconds below the pet. An upcoming
-   appointment keeps its normal place below the clock. When free, a
-   gesture shows the second upcoming appointment, or the only upcoming
-   appointment's time range. Pet alerts take priority in this strip.
-   Date, shield and battery stay in place. A long caption moves once,
-   with up to 20 steps during the existing five-second gesture. At or
-   below 20% on battery the watch truncates the title and keeps the end.
+3. Enable **Dettagli al gesto** to replace the pet temporarily with a
+   larger agenda. Date, shield, battery, clock and the next start time
+   stay in place. The first row shows the next event and how soon it
+   starts. The second shows the active event, its end in parentheses,
+   minutes remaining and a progress bar. When free, you see the next
+   two events. If only one remains the spare row shows available pet
+   details. An empty day leaves room for hunger, happiness, age, weight
+   and outdoor temperature when available.
 4. For outdoor temperature enable **Meteo locale** and **Temperatura nel
    cielo** in Living World. The unit comes from the same Pebble weather
    location. If the temperature overlaps the pet, the pet takes priority.
@@ -41,6 +41,13 @@ minute the watch advances locally. During the last event *Ora* marks
 the active title. Once the day is clear the large clock returns.
 A short timestamp uses the watch's 12/24 hour setting. Simultaneous
 starts get a count. Accent colors are derived from the calendar name.
+
+Only overflowing titles move. The regular view repeats a long title
+with a rest at both ends, including for a future event. The expanded
+view plays long titles once in order, then closes after 5 to 12.3 seconds
+depending on their widths. A second gesture after two seconds closes it
+early. Pet playback pauses while hidden. In gesture mode the walk starts
+when the pet returns.
 
 The [Pebble source](https://developer.repebble.com/guides/plugins/preview/)
 is `calendar/event`. The [reference implementation](https://github.com/coredevices/pypkjs/blob/master/pypkjs/plugins/builtin.py#L199-L210)
@@ -54,12 +61,16 @@ source does not promise per-event privacy or acceptance metadata.
 The phone and watch keep titles in memory. Calendar data is never added
 to a Beeplet server request, battery sample, Dashboard or saved preferences.
 A normal minute response carries up to three appointments, each with a
-33-byte UTF-8 title limit. A full snapshot is at most 123 bytes. An
+63-byte UTF-8 title limit including an ellipsis when cut. A full snapshot
+is at most 213 bytes. The two large models reserve a 768-byte inbox. An
 unchanged snapshot needs only two bytes after cache confirmation.
 An empty or invalid feed clears the schedule. The watch expires snapshots
 within 125 seconds and checks the local date. An unavailable pet server
 can still leave a calendar-only reply to an existing minute request.
-No new background timer, HTTP fetch or watch poll is introduced.
+The agenda adds no HTTP requests or watch polls. Scrolling uses existing
+walk redraws or a local timer when needed. The timer stops for a fitting
+title or when the watchface loses focus. At 20% or less on battery the
+timer runs less often. Repeated scrolling still costs display power.
 
 ### Sitter on all seven platforms
 
@@ -279,9 +290,8 @@ empty to disconnect. Never use /pebble for a watchface.
   Optional Pebble weather supplies the first location's sky and solar times
   with Location permission. Without it the face uses 06:00 and 18:00.
   No location is sent to Beeplet. Other platforms use a compact high-contrast display.
-- **Dettagli al gesto** shows the five-second schedule when Oggi has
-  events, otherwise it shows available pet information. Living World
-  keeps the landscape and LCD visible. The phone settings page previews
+- **Dettagli al gesto** uses the pet area for the day's schedule or
+  available pet information. The phone settings page previews
   the most recent 32 × 16 LCD when available. Design changes apply live.
 - **Tamagotchi in grande** enlarges the LCD while keeping the clock readable.
   **Mostra i secondi** is off by default.
@@ -301,7 +311,7 @@ Legacy Beeplet servers display a still. Configuration uses Italian labels.
 
 ## Battery history and playback confirmation
 
-Beeplet 6.0 keeps the watchface UUID and phone profile key from versions 2 to 5.6. **Storico batteria**
+Beeplet 6.1 keeps the watchface UUID and phone profile key from versions 2 to 6.0. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge
@@ -350,6 +360,8 @@ node --test test/companion.test.cjs test/plugin.test.cjs test/care.test.cjs
 PBW_PATH=TamaTime/build/TamaTime.pbw CARE_PBW_PATH=TamaCare/build/TamaCare.pbw node --test test/*.test.cjs
 cc -std=c99 -Wall -Wextra -Werror -pedantic test/agenda_test.c -o /tmp/beeplet-agenda
 /tmp/beeplet-agenda
+cc -std=c99 -Wall -Wextra -Werror -pedantic test/agenda_motion_test.c -o /tmp/beeplet-title
+/tmp/beeplet-title
 cc -std=gnu99 -Wall -Wextra -Werror -Itest/stub test/freeze_test.c TamaTime/src/c/motion.c -o /tmp/beeplet-freeze
 /tmp/beeplet-freeze
 cc -std=c99 -Wall -Wextra -Werror -pedantic test/landscape_test.c -o /tmp/beeplet-landscape

@@ -31,7 +31,7 @@ static void original_draw(GContext *ctx, GRect view, const struct tm *tm, bool l
     label(ctx,s_configured?"IN ATTESA DEL PET":"CONFIGURA BEEPLET",GColorBlack,
           GRect(cx-85,cy-13,170,24),GTextAlignmentCenter);
   } else if (peek) {
-    details_panel(ctx,cx,cy-38,76,lcd,86,GColorWhite);
+    details_panel(ctx,cx,cy-38,76,86,GColorWhite);
   } else {
     lcd_draw_runs(ctx,lcd,cx-16*g->scale,cy-8*g->scale,g->scale,false);
   }

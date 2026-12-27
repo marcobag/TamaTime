@@ -956,7 +956,7 @@ test('Oggi uses one calendar subscription, same minute sync, three local rows an
     assert.deepEqual(titles(a),['Riunione team','Pranzo con Luca','Pilates']);
     assert.equal(packet.WeatherData[6],93);
     assert.equal(packet.MotionData.length,448);
-    assert.ok(1+Object.values(packet).reduce((n,b)=>n+b.length+7,0)<=640);
+    assert.ok(1+Object.values(packet).reduce((n,b)=>n+b.length+7,0)<=768);
     p.ack();
     p.request(60000,{RequestState:1,AgendaData:1});
     p.requests[1].respond({motion,context});
@@ -1054,4 +1054,47 @@ test('Calendar is opt-in and absent on Originale and compact models, temperature
   p.config({type:'look',Temperature:false});
   assert.equal(p.sent.at(-1).WeatherData.length,6);
   assert.equal(p.timers.length,0);
+});
+
+test('Oggi preserves 63-byte titles, marks longer ones and masks all three without leaking a name',()=>{
+  const names=['A'.repeat(60)+'€','B'.repeat(61)+'è','C'.repeat(64)];
+  const entries=names.map((name,i)=>appointment(name,localTime(10+i),localTime(10+i,30)));
+  const motion=image.concat(new Array(378).fill(0));
+  const context=[1,3,2,3,22,4,0,255,255,255,255,60,0];
+  for (const model of ['emery','gabbro']) {
+    const p=phone({...valid,Style:2,Agenda:true,Weather:true},false,model,localTime(10,1));
+    const [weather,calendar]=p.subscriptions.map(s=>s.config);
+    weather.onData({instances:[{properties:{temperature:{numericValue:{unit:'°C',value:16}}}}]});
+    calendar.onData({instances:entries});
+    p.ack();
+    p.requests[0].respond({motion,context});
+    const packet=p.sent.at(-1), a=packet.AgendaData;
+    assert.equal(a.length,213);
+    assert.deepEqual(titles(a),[names[0],names[1],'C'.repeat(60)+'...']);
+    const size=1+Object.values(packet).reduce((n,b)=>n+b.length+7,0);
+    assert.equal(size,710);
+    assert.ok(size<=768);
+    p.ack();
+    p.request(60000,{RequestState:1,AgendaData:1});
+    p.requests[1].respond({motion,context});
+    assert.deepEqual(p.sent.at(-1).AgendaData,[2,125]);
+    p.ack();
+    // A changed suffix beyond the old 33-byte cutoff must invalidate the cache.
+    const extra=['D'.repeat(59)+'€è','E'.repeat(59)+'è€','F'.repeat(60)+'èè'];
+    calendar.onData({instances:extra.map((s,i)=>appointment(s,localTime(10+i),localTime(10+i,30)))});
+    p.request(60000,{RequestState:1,AgendaData:1});
+    p.requests[2].respond({motion,context});
+    assert.deepEqual(titles(p.sent.at(-1).AgendaData),['D'.repeat(59)+'...','E'.repeat(59)+'...','F'.repeat(60)+'...']);
+    p.ack();
+    p.config({type:'look',HideTitles:true});
+    assert.deepEqual(p.sent.at(-1).AgendaData,[0]);
+    p.ack();
+    p.subscriptions.at(-1).config.onData({instances:entries});
+    p.request(60000,{RequestState:1,AgendaData:1});
+    p.requests[3].respond({motion,context});
+    assert.deepEqual(titles(p.sent.at(-1).AgendaData),Array(3).fill('Impegno privato'));
+    assert.equal(p.config({type:'load'}).NextTitle,'Impegno privato');
+    assert.doesNotMatch(JSON.stringify([[...p.store],p.logs,p.requests,p.urls,p.config({type:'load'})]),/([A-F])\1{40}/);
+    assert.equal(p.timers.length,0);
+  }
 });

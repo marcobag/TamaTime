@@ -3,16 +3,17 @@
 
 // At most three local appointments in volatile memory. The phone packs
 // civil minutes and the local date. No titles in persistent state or logs.
+enum { DAY_TITLE_BYTES=63, DAY_MAX_ROWS=3, DAY_MAX_BYTES=6+DAY_MAX_ROWS*(6+DAY_TITLE_BYTES) };
 typedef struct {
   uint16_t start,end;
   uint8_t color,extra;
-  char title[34];
+  char title[DAY_TITLE_BYTES+1];
 } DayEvent;
 typedef struct { const DayEvent *now,*next,*after; int simultaneous; } DayPlan;
 typedef struct {
   time_t sampled;
   uint8_t year,month,day,count,ttl;
-  DayEvent events[3];
+  DayEvent events[DAY_MAX_ROWS];
 } DayAgenda;
 
 static DayAgenda s_day;
@@ -48,8 +49,8 @@ static bool agenda_read(const uint8_t *p,size_t n,time_t now) {
   }
   agenda_clear();
   if (n==1 && !p[0]) return true;
-  if (n<6 || n>123 || p[0]!=1 || !p[1] || p[1]>125 || !p[3] || p[3]>12 ||
-      !p[4] || p[4]>31 || !p[5] || p[5]>3) return false;
+  if (n<6 || n>DAY_MAX_BYTES || p[0]!=1 || !p[1] || p[1]>125 || !p[3] || p[3]>12 ||
+      !p[4] || p[4]>31 || !p[5] || p[5]>DAY_MAX_ROWS) return false;
   size_t offset=6;
   for (int i=0;i<p[5];i++) {
     if (offset+6>n) goto invalid;
@@ -57,7 +58,7 @@ static bool agenda_read(const uint8_t *p,size_t n,time_t now) {
     e->start=p[offset]|p[offset+1]<<8;
     e->end=p[offset+2]|p[offset+3]<<8;
     e->color=p[offset+4]>>6;
-    unsigned len=p[offset+4]&63;
+    unsigned len=p[offset+4]&DAY_TITLE_BYTES;
     e->extra=p[offset+5];
     offset+=6;
     if (e->start>=1440 || e->end<=e->start || e->end>=2880 || e->extra>99 ||

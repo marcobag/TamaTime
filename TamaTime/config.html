@@ -110,7 +110,7 @@
   <div id="agendaOptions" hidden>
     <h2>Oggi</h2>
     <section>
-      <label class="row"><span>Prossimo appuntamento<small>Mostra sotto l’ora il prossimo impegno di oggi. Consenti a Beeplet di accedere al Calendario nell’app Pebble.</small></span>
+      <label class="row"><span>Prossimo appuntamento<small>L’orario rimane fisso. I titoli lunghi scorrono anche sul quadrante. Consenti a Beeplet di accedere al Calendario nell’app Pebble.</small></span>
         <input type="checkbox" role="switch" id="Agenda" aria-describedby="agendaStatus">
       </label>
       <label class="row" id="hideTitlesRow" hidden><span>Nascondi titoli<small>Sul polso vedi l’orario e la dicitura «Impegno privato».</small></span>
@@ -323,8 +323,8 @@ function updateControls(look) {
   $('agendaStatus').textContent = look.Agenda ? agendaMessages[sampleAgenda.status] || agendaMessages.waiting : '';
   $('agendaStatus').className = ['error','unsupported'].includes(sampleAgenda.status) ? 'error' : '';
   $('glanceHelp').textContent = look.Agenda && look.Style ?
-    'Per 5 secondi leggi sotto il pet il titolo e, tra parentesi, l’ora di fine. I titoli lunghi scorrono una volta. Se sei libero, vedi i prossimi due impegni.' :
-    'Con un colpetto al polso vedi i bisogni per 5 secondi. I cuori gialli indicano sazietà, quelli rosa felicità. Gli avvisi hanno la precedenza.';
+    'Un gesto sostituisce il pet con l’agenda. I titoli scorrono uno alla volta, con gli orari fermi. La vista dura almeno 5 secondi. Dopo 2 secondi puoi chiuderla con un altro gesto.' :
+    'Un gesto sostituisce il pet con i suoi bisogni per 5 secondi. Poi riprende il movimento scelto.';
   $('lowPowerRow').hidden = !look.UseSeconds;
   $('dateLanguageRow').hidden = ![0,1,2,6].includes(look.DateView);
   $('swatch').style.background = swatches[look.Accent] || swatches[0];

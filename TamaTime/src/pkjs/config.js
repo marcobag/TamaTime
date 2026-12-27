@@ -65,9 +65,9 @@ module.exports = function (settings, modern, light) {
           ],
           description: 'Alla luce anima il quadrante per 4 secondi quando si accende la retroilluminazione su Time 2, Round 2 e 2 Duo. Sui modelli precedenti usa il gesto. Sempre in movimento consuma di più. Il sync resta al minuto.'
         },
-        {type:'toggle',messageKey:'SecondLook',label:'Secondo sguardo',defaultValue:settings.SecondLook},
+        {type:'toggle',messageKey:'SecondLook',label:'Dettagli al gesto',defaultValue:settings.SecondLook},
         {type:'toggle',messageKey:'Agenda',label:'Prossimo appuntamento',defaultValue:settings.Agenda,
-         description:'In Studio e Living World. Autorizza Calendario in Pebble. Al gesto leggi anche quando termina l’impegno in corso.'},
+         description:'In Studio e Living World. Autorizza Calendario in Pebble. Solo i titoli lunghi scorrono. Con un gesto il pet lascia spazio all’agenda.'},
         {type:'toggle',messageKey:'HideTitles',label:'Nascondi i titoli',defaultValue:settings.HideTitles},
         {type:'toggle',messageKey:'Temperature',label:'Temperatura nel paesaggio',defaultValue:settings.Temperature},
         {type:'toggle',messageKey:'Weather',label:'Meteo Pebble in Living World',defaultValue:settings.Weather,

@@ -120,22 +120,28 @@ function preview() {
     NextColor:e?e.color:3,NextTitle:e?e.title:''};
 }
 
-// Truncate by UTF-8 bytes, never in the middle of an accented character.
+// The low six bits carry the UTF-8 byte length. Keep all 63 bytes if
+// possible, or add three ASCII dots at the last complete character.
 // No TextEncoder dependency on older PebbleKit JS hosts.
 function titleBytes(s) {
-  var out=[];
+  var out=[], boundary=0;
   for (var i=0; i<s.length; ++i) {
     var n=s.charCodeAt(i);
     var length=n<128?1:n<2048?2:3;
-    if (out.length+length>33) break;
+    if (out.length+length>63) {
+      out.length=boundary;
+      out.push(46,46,46);
+      break;
+    }
     if (length===1) out.push(n);
     else if (length===2) out.push(192|(n>>6),128|(n&63));
     else out.push(224|(n>>12),128|((n>>6)&63),128|(n&63));
+    if (out.length<=60) boundary=out.length;
   }
   return out;
 }
 
-// At most 123 bytes, within the original watch inbox even with a full
+// At most 213 bytes, within the 768-byte modern watch inbox even with a full
 // 448-byte motion clip. Acknowledge identical snapshots with two bytes
 // only if the watch confirmed it still has the previous one in RAM.
 function packet(cached) {

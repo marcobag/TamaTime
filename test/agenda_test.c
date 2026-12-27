@@ -58,11 +58,29 @@ int main(void) {
       sample[i]=value;
       if(agenda_read(sample,sizeof(sample),clock_s)){
         assert(s_day.count<=3);
-        for(unsigned j=0;j<s_day.count;j++)assert(strlen(e[j].title)<=33);
+        for(unsigned j=0;j<s_day.count;j++)assert(strlen(e[j].title)<=63);
       }else assert(!s_day.count && !e[0].title[0]);
     }
     sample[i]=b;
   }
+  uint8_t full[214]={1,125,26,3,16,3};
+  for (int i=0;i<3;i++) {
+    uint8_t *r=full+6+i*69;
+    r[0]=10+i*20;
+    r[2]=20+i*20;
+    r[4]=(i<<6)|63;
+    memset(r+6,'A'+i,60);
+    memcpy(r+66,"\xe2\x82\xac",3);
+  }
+  assert(agenda_read(full,213,clock_s));
+  for (int i=0;i<3;i++) {
+    assert(e[i].color==i && e[i].title[0]=='A'+i && strlen(e[i].title)==63);
+    assert(!strcmp(e[i].title+60,"\xe2\x82\xac"));
+  }
+  assert(!agenda_read(full,214,clock_s) && !s_day.count);
+  assert(!agenda_read(full,212,clock_s) && !s_day.count);
+  full[212]=0xe2; // Invalid trailing multibyte character.
+  assert(!agenda_read(full,213,clock_s) && !e[0].title[0]);
   assert(agenda_read(sample,sizeof(sample),clock_s));
   const uint8_t clear[]={0};
   assert(agenda_read(clear,1,clock_s) && !s_day.count && !e[0].title[0]);

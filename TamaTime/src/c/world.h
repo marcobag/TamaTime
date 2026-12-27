@@ -41,15 +41,12 @@ static void hearts(GContext *ctx, int left, int y, int n, GColor full, GColor bl
   }
 }
 
-static void details_panel(GContext *ctx,int cx,int top,int h,bool lcd[16][32],int half,GColor paper) {
+// Originale keeps its own light LCD and indicator rows.
+static void details_panel(GContext *ctx,int cx,int top,int h,int half,GColor paper) {
   int mid=top+h/2;
   graphics_context_set_fill_color(ctx,paper);
   graphics_fill_rect(ctx,GRect(cx-half,top,2*half,h),10,GCornersAll);
-  if (h>=70) {
-    for (int y=0;y<16;y++) for (int x=0;x<32;x++)
-      if (lcd[y][x]) block(ctx,cx-84+2*x,mid-27+2*y,2,2,GColorBlack);
-  }
-  int left=h>=70 ? cx-14 : cx-54;
+  int left=cx-48;
   int y=h>=70 ? mid-33 : mid-22;
   label(ctx,"Cibo",GColorBlack,GRect(left,y,48,22),GTextAlignmentLeft);
   label(ctx,"Gioia",GColorBlack,GRect(left,y+20,48,22),GTextAlignmentLeft);

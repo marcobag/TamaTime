@@ -57,10 +57,9 @@ static uint8_t s_studio;
 static bool s_look;
 static uint8_t s_weather[6];
 static uint8_t s_temperature;
-static uint8_t s_scroll_steps, s_scroll_step;
-static uint8_t scroll_budget(void);
-static bool allow_scroll(void);
-static bool agenda_footer_allowed(void);
+static unsigned prepare_reading(void);
+static void reset_titles(void);
+static bool s_deferred_glance;
 static time_t s_celebrate, s_sky_at;
 static bool s_was_alive;
 static void select_layout(void);
@@ -208,6 +207,7 @@ static void refresh_background(void) {
 #endif
 
 static void schedule_step(void);
+static void suspend_playback(void);
 static void update_listening(void);
 
 #ifdef HAS_STUDIO
@@ -217,7 +217,7 @@ static bool sleep_enabled(void) {
 }
 
 static bool sleep_playing(void) {
-  return sleep_enabled() && (!glancing() || s_glance_ms);
+  return !s_detail_timer && sleep_enabled() && (!glancing() || s_glance_ms);
 }
 
 static void sleep_timeout(void *data);
@@ -304,7 +304,7 @@ static void schedule_step(void) {
   }
 #endif
   uint16_t hold = motion_frame(&s_motion, s_index, pet_lcd());
-  if (!hold || !s_focused || s_stale || s_mode == STILL) return;
+  if (!hold || s_detail_timer || !s_focused || s_stale || s_mode == STILL) return;
   if (glancing()) {
     if (s_low || s_glance_ms <= hold) {
       s_glance_ms = 0;
@@ -319,6 +319,7 @@ static void schedule_step(void) {
 }
 
 static void glance(void) {
+  if (s_detail_timer) return;
   if (bridge_expired()) update_listening();
   if (!playable() || s_stale || !s_focused || s_low || s_step_timer) return;
   time_t now = time(NULL);
@@ -337,25 +338,21 @@ static void glance(void) {
   advance(NULL);
 }
 
+#ifdef HAS_STUDIO
 static void close_details(void *data) {
   (void)data;
-  s_detail_timer = NULL;
-#ifdef HAS_STUDIO
-  if (s_scroll_step<s_scroll_steps && s_focused) {
-    uint16_t interval=3400/s_scroll_steps;
-    ++s_scroll_step;
-    unsigned wait=s_scroll_step==s_scroll_steps ? 4300-(s_scroll_steps-1)*interval : interval;
-    if (!allow_scroll() || !agenda_footer_allowed()) {
-      wait=4300-(s_scroll_step-1)*interval;
-      s_scroll_steps=0;
-    }
-    s_detail_timer=app_timer_register(wait,close_details,NULL);
+  s_detail_timer=NULL;
+  reset_titles();
+  bool play=s_deferred_glance;
+  s_deferred_glance=false;
+  if (s_focused && s_configured && !s_stale) {
+    if (!glancing() && s_mode!=STILL) schedule_step();
+    else if (play) glance();
+    update_listening();
   }
-#endif
-  layer_mark_dirty(s_dial);
+  refresh_status();
 }
 
-#ifdef HAS_STUDIO
 static bool can_peek(void) {
   return s_look && s_configured && s_focused && !s_stale && s_detail[0] &&
     !(s_detail[5] & 0xE0) && s_detail[1] <= 4 && s_detail[2] <= 4;
@@ -373,25 +370,42 @@ static void gesture(AccelAxisType axis, int32_t direction) {
   bool peek = false;
 #ifdef HAS_STUDIO
   peek |= can_peek() || agenda_peek();
+  if (s_detail_timer) {
+    // Ignore sensor bounce. A second deliberate gesture exits long titles.
+    time_t at=time(NULL);
+    if (at>=s_last_look && at-s_last_look>=2) {
+      cancel_timer(&s_detail_timer);
+      close_details(NULL);
+    }
+    return;
+  }
 #endif
   time_t now = time(NULL);
   if (peek && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
       (now < s_last_gesture || now - s_last_gesture >= 2)) {
     s_last_look = now;
-    uint16_t hold=5000;
 #ifdef HAS_STUDIO
-    s_scroll_step=0;
-    s_scroll_steps=scroll_budget();
-    if (s_scroll_steps) hold=700;
+    unsigned hold=prepare_reading();
+    s_detail_timer=app_timer_register(hold,close_details,NULL);
+    if (s_detail_timer) {
+      s_deferred_glance=s_mode==ON_GESTURE || automatic_on_battery();
+      suspend_playback();
+      refresh_status();
+      return;
+    }
 #endif
-    s_detail_timer = app_timer_register(hold, close_details, NULL);
-    if (s_detail_timer) layer_mark_dirty(s_dial);
   }
   if (s_mode == ON_GESTURE || automatic_on_battery()) glance();
 }
 
 #ifdef HAS_LIGHT
 static void light_changed(bool on) {
+#ifdef HAS_STUDIO
+  if (on && s_detail_timer && s_mode==ON_LIGHT) {
+    s_deferred_glance=true;
+    return;
+  }
+#endif
   if (on && (s_mode == ON_LIGHT || (automatic_on_battery() && s_power.charge_percent > 20))) glance();
 }
 #endif
@@ -426,8 +440,9 @@ static void suspend_playback(void) {
 static void focus_changed(bool focused) {
   s_focused = focused;
 #ifdef HAS_STUDIO
+  reset_titles();
   if (!focused) cancel_timer(&s_lost_timer);
-  else if (!s_studio) refresh_status();
+  else refresh_status();
 #endif
   if (!focused) {
     cancel_timer(&s_detail_timer);
@@ -500,8 +515,10 @@ static void accept_sky(DictionaryIterator *iter) {
   Tuple *weather = dict_find(iter, MESSAGE_KEY_WeatherData);
   if (weather && weather->type == TUPLE_BYTE_ARRAY &&
       (weather->length==sizeof(s_weather) || weather->length==sizeof(s_weather)+1)) {
-    memcpy(s_weather, weather->value->data, sizeof(s_weather));
-    s_temperature=weather->length==7 ? weather->value->data[6] : 0;
+    uint8_t raw[sizeof(s_weather)+1]={0};
+    memcpy(raw,weather->value->data,weather->length);
+    memcpy(s_weather,raw,sizeof(s_weather));
+    s_temperature=raw[sizeof(s_weather)];
     s_sky_at = time(NULL);
   }
 }
@@ -604,6 +621,7 @@ static void save_flag(int key, bool value) {
 
 static void configure(DictionaryIterator *iter, bool configured) {
   uint8_t previous_mode=s_mode;
+  bool was_reading=s_detail_timer!=NULL;
   Tuple *seconds = dict_find(iter, MESSAGE_KEY_UseSeconds);
   Tuple *swap = dict_find(iter, MESSAGE_KEY_SwapScreens);
   Tuple *mode = dict_find(iter, MESSAGE_KEY_MotionMode);
@@ -623,7 +641,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
     uint8_t style = studio->value->uint8 & 3;
     s_look = !(studio->value->uint8 & 4);
     save_flag(LOOK_KEY, s_look);
-    if (!s_look) cancel_timer(&s_detail_timer);
+    if (!s_look || style!=s_studio) cancel_timer(&s_detail_timer);
     if (style != s_studio) {
       s_studio = style;
       persist_write_int(STUDIO_KEY, style);
@@ -675,7 +693,11 @@ static void configure(DictionaryIterator *iter, bool configured) {
   }
   s_time_on_big_screen = !configured || !s_swap;
   // A scene or colour change must not restart a pose or shorten a glance.
-  if (s_motion.count && previous_mode!=s_mode) {
+#ifdef HAS_STUDIO
+  reset_titles();
+  if (previous_mode!=s_mode) s_deferred_glance=false;
+#endif
+  if (s_motion.count && (previous_mode!=s_mode || (was_reading && !s_detail_timer))) {
     if (s_mode == STILL) s_index = 0;
     schedule_step();
   }
@@ -743,6 +765,8 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple *agenda=dict_find(iter,MESSAGE_KEY_AgendaData);
   if (!s_studio) agenda_clear();
   else if (agenda) {
+    if (agenda->type!=TUPLE_BYTE_ARRAY || agenda->length!=2 || agenda->value->uint8!=2)
+      reset_titles();
     if (agenda->type==TUPLE_BYTE_ARRAY) agenda_read(agenda->value->data,agenda->length,time(NULL));
     else agenda_clear();
     update_listening();
@@ -817,6 +841,8 @@ static void dial_update(Layer *layer, GContext *ctx) {
   time_t now = time(NULL);
   const struct tm current = *localtime(&now);
   GRect bounds = layer_get_bounds(layer);
+  if (!s_studio || !s_day.count || !agenda_valid(now) ||
+      view.size.w!=bounds.size.w || view.size.h!=bounds.size.h) reset_titles();
   // Use the compact clock if notifications reduce the safe display area.
   if (!s_studio && s_bitmap_bg && view.size.h == bounds.size.h && view.size.w == bounds.size.w) {
     original_draw(ctx, view, &current, pet_lcd());
@@ -929,7 +955,13 @@ static void init(void) {
   });
   window_stack_push(s_main_window, true);
   app_message_register_inbox_received(prv_inbox_received_handler);
-  if (app_message_open(640, 64) != APP_MSG_OK) {
+#ifdef HAS_STUDIO
+  // Maximum 710 bytes with three long UTF-8 titles and a full clip.
+  const unsigned inbox=768;
+#else
+  enum { inbox=640 };
+#endif
+  if (app_message_open(inbox, 64) != APP_MSG_OK) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "AppMessage unavailable");
   }
   battery_changed(battery_state_service_peek());
@@ -948,6 +980,7 @@ static void deinit(void) {
   cancel_timer(&s_expiry);
   s_focused = false;
 #ifdef HAS_STUDIO
+  reset_titles();
   connection_service_unsubscribe();
   cancel_timer(&s_lost_timer);
 #endif
