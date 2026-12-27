@@ -434,6 +434,37 @@ static void sitter_shield(void) {
   assert(!sitter_active() && !s_detail_timer && !on_tap);
 }
 
+static void reconnect(void) {
+  settings_message(true,STILL);
+  receive(0,false);
+  int before=sends;
+  s_reconnect_pending=true;
+  recover_link();
+  assert(sends==before && !s_reconnect_pending);
+  elapse(126000);
+  assert(s_stale);
+  now_ms=(now_ms/60000+1)*60000+20000;
+  focus_changed(false);
+  s_reconnect_pending=true;
+  recover_link();
+  assert(sends==before && s_reconnect_pending);
+  focus_changed(true);
+  assert(sends==before+1 && !s_reconnect_pending && s_stale);
+  s_reconnect_pending=true;
+  recover_link();
+  assert(sends==before+1);
+  elapse(36000);
+  s_reconnect_pending=true;
+  recover_link();
+  assert(sends==before+1);
+  elapse(4000);
+  tick_handler(NULL,MINUTE_UNIT);
+  assert(sends==before+2);
+  receive(0,false);
+  assert(!s_stale);
+  settings_message(false,STILL);
+}
+
 int main(void) {
   // Cold start with a saved configuration, even if JSReady never arrives.
   persist_write_bool(CONFIGURED_KEY, true);
@@ -456,6 +487,7 @@ int main(void) {
   compact_settings();
   seconds_recovery();
   sitter_shield();
+  reconnect();
   deinit();
   assert(!on_tap && !on_light);
   for (int i = 0; i < TIMER_SLOTS; ++i) assert(!timers[i].callback);

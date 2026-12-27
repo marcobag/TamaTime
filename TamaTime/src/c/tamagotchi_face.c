@@ -71,6 +71,8 @@ static bool s_listening_light;
 #if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
 // Session only. Never write a timestamp to flash on the minute tick.
 static time_t s_last_sync;
+static time_t s_last_request;
+static bool s_reconnect_pending;
 #endif
 
 static bool automatic_on_battery(void) {
@@ -93,6 +95,19 @@ static void refresh_status(void) {
 }
 
 static void requestStateFromServer(void);
+#if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
+// At most one catch-up per actual return of the phone connection. Never
+// wake a hidden dial, duplicate a recent tick, or poll in the background.
+static void recover_link(void) {
+  if (!s_reconnect_pending || !s_focused) return;
+  s_reconnect_pending=false;
+  if (!s_stale || !s_configured) return;
+  time_t now=time(NULL);
+  if ((s_last_request && now>=s_last_request && now-s_last_request<15) ||
+      localtime(&now)->tm_sec>=55) return;
+  requestStateFromServer();
+}
+#endif
 static void refresh_clock(void);
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed);
 static void recover_seconds(void *data);
@@ -165,6 +180,8 @@ static void report_lost(void *data) {
 static void phone_connection(bool connected) {
   if (s_phone_connected==connected) return;
   s_phone_connected=connected;
+  s_reconnect_pending=connected;
+  if (connected) recover_link();
   cancel_timer(&s_lost_timer);
   if (!connected && s_prefs.disconnect_vibe && s_focused)
     s_lost_timer=app_timer_register(15000,report_lost,NULL);
@@ -439,6 +456,9 @@ static void suspend_playback(void) {
 
 static void focus_changed(bool focused) {
   s_focused = focused;
+#if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
+  if (focused) recover_link();
+#endif
 #ifdef HAS_STUDIO
   reset_titles();
   if (!focused) cancel_timer(&s_lost_timer);
@@ -662,6 +682,8 @@ static void configure(DictionaryIterator *iter, bool configured) {
   if (!configured) {
 #if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
     s_last_sync = 0;
+    s_last_request = 0;
+    s_reconnect_pending=false;
 #endif
     s_has_image = false;
     cancel_timer(&s_detail_timer);
@@ -927,7 +949,12 @@ static void requestStateFromServer(void) {
 #endif
   dict_write_end(out);
   // A missed update expires locally. Never quit the clock on a failed send.
-  if (app_message_outbox_send() == APP_MSG_OK) s_draws = 0;
+  if (app_message_outbox_send() == APP_MSG_OK) {
+    s_draws = 0;
+#if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
+    s_last_request=time(NULL);
+#endif
+  }
 }
 
 static void init(void) {

@@ -7,7 +7,7 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 6.2
+## Beeplet 6.2.1
 
 Upgrade only **Beeplet** in place. The watchface UUID, the existing
 AppMessage keys, server connection, saved preferences and Beeplet Care
@@ -304,7 +304,11 @@ empty to disconnect. Never use /pebble for a watchface.
 - **Tamagotchi in grande** enlarges the LCD while keeping the clock readable.
   **Mostra i secondi** is off by default.
 
-The phone fetches on startup, at minute changes and on a new connection.
+The phone fetches on startup, at minute changes and when the saved
+connection changes. With expired data, Time 2 and Round 2 also request
+one catch-up when the phone app reconnects. A hidden dial waits for focus.
+A request within the last 15 seconds or a minute boundary within five
+seconds suppresses the catch-up. There is no additional background timer.
 The watch replays recent LCD poses locally, without running a second game.
 A visible change in activity, sleep, takeover, pause or insufficient history
 can result in a still at the next sync. Allow a full sync after returning
@@ -312,14 +316,31 @@ from the game. An offline message or disconnected phone icon can indicate expire
 The last picture remains when updates stop for 125 seconds. Originale, Studio and
 Living World can show the last valid sync time beside OFFLINE if it was
 received today in this session. The time is kept in RAM.
-The attention
-vibration follows the server flag and respects Quiet Time where supported.
-No animation step can generate a vibration.
+Attention vibrations follow the server flag and respect Quiet Time
+where supported. No animation step can generate a vibration.
 Legacy Beeplet servers display a still. Configuration uses Italian labels.
+
+### Checking a missed sync
+
+Open **Collegamento a Beeplet** in the bundled watchface settings. The
+three times use the phone's clock and only cover this companion session.
+
+- **Richiesta dal Pebble** records an incoming watch request. It works
+  even with battery history disabled.
+- **Risposta del server** records a usable watchface response.
+- **Conferma dal Pebble** records the AppMessage acknowledgement for the
+  image. This cannot verify physical display pixels. A calendar-only
+  delivery, a settings update or saved credentials cannot confirm a pet sync.
+
+**Sincronizza ora** issues a single read using the saved link and the same
+five-second guard. It sends no synthetic battery sample. The open panel
+checks the phone's local result for up to eight seconds. Reading these
+diagnostics makes no server requests. Check for another automatic request
+after a minute before treating a successful manual refresh as recovery.
 
 ## Battery history and playback confirmation
 
-Beeplet 6.2 keeps the watchface UUID and phone profile key from versions 2 to 6.1. **Storico batteria**
+Beeplet 6.2.1 keeps the watchface UUID and phone profile key from versions 2 to 6.2. **Storico batteria**
 defaults to on. Switch it off in the phone settings to omit X-Tama-Power
 while continuing to receive motion. No samples are sent on startup, configuration
 fetches or retries of a previous image. The watch reads the last OS charge

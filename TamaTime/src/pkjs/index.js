@@ -13,6 +13,19 @@ var options = loadOptions();
 var clay = new Clay(configuration(options, true), validateForm, { autoHandleEvents: false });
 var activeRequest = null;
 var lastRequest = 0;
+// Session-only evidence. Never persist URLs, error strings or response data
+// here. Each timestamp confirms one hop, even if a later hop fails.
+function emptySync() {
+  return {watchAt:0,serverAt:0,deliveredAt:0,state:'idle',code:0};
+}
+var sync = emptySync();
+function syncStatus() {
+  var snapshot = Object.assign({},sync);
+  var age = Date.now()-lastRequest;
+  if (snapshot.state==='fetching' && (age>5000 || age<0)) snapshot.state='timeout';
+  if (snapshot.state==='queued' && (age>15000 || age<0)) snapshot.state='delivery';
+  return snapshot;
+}
 var sending = null;
 var pendingImage = null;
 var pendingOptions = false;
@@ -274,7 +287,7 @@ function flush() {
   if (!(clearPrevious || pendingOptions || pendingImage)) return;
   var version = revision;
   var key = clearPrevious ? 'clear' : pendingOptions ? 'settings' : 'image';
-  var payload, cached = false;
+  var payload, cached = false, imageSync = null;
   if (key === 'clear') {
     payload = { Configured: 0 };
   } else if (key === 'settings') {
@@ -287,6 +300,7 @@ function flush() {
   } else {
     payload = pendingImage.packet;
     cached = pendingImage.cached;
+    imageSync = pendingImage.sync;
     pendingImage = null;
     // Sample at send time. An image queued behind a preference update
     // cannot undo the selected scene or revive disabled weather.
@@ -311,11 +325,19 @@ function flush() {
             setTimeout(function () { send(attempt + 1); }, attempt ? 600 : 200);
           } else {
             sending = null;
+            if (imageSync===sync) sync.state='delivery';
+            // A newer image may have arrived behind the failed transfer.
+            if (key==='image' && pendingImage) flush();
           }
           return;
         }
         if (key === 'clear') clearPrevious = false;
         if (key === 'settings') pendingOptions = pendingSky = clearAgenda = false;
+        if (imageSync===sync) {
+          sync.deliveredAt=Date.now();
+          sync.state=((payload.MotionData && (payload.MotionData[1]&2)) ||
+            (payload.ContextData && (payload.ContextData[5]&128))) ? 'stale' : 'ok';
+        }
         if (payload.AgendaData) agenda.accepted(payload.AgendaData);
       }
       sending = null;
@@ -413,15 +435,22 @@ function shareContext(packet,at) {
 
 function requestState(data) {
   var now = Date.now();
-  if (!options.APIServerUrl || (now >= lastRequest && now - lastRequest < 5000)) return;
+  if (data && options.APIServerUrl) sync.watchAt=now;
+  if (!options.APIServerUrl || (now >= lastRequest && now - lastRequest < 5000)) return false;
   cancelRequest();
   lastRequest = now;
+  sync = Object.assign({},sync,{state:'fetching',code:0});
+  pendingImage = null;
   var cached = !!data && (data.AgendaData===1 || data[messageKeys.AgendaData]===1);
-  var xhr = new XMLHttpRequest();
+  var xhr;
+  try { xhr = new XMLHttpRequest(); }
+  catch (e) { sync.state='network'; return false; }
   activeRequest = xhr;
-  function failed() {
+  function failed(reason,code) {
     if (activeRequest!==xhr) return;
     activeRequest=null;
+    sync.state=reason || 'network';
+    sync.code=code || 0;
     // Use this minute's otherwise missed response for the calendar alone.
     // Never mark an unavailable pet as fresh or make another HTTP request.
     if (data && agendaEnabled() && now<=Date.now() && Date.now()-now<15000) {
@@ -429,20 +458,25 @@ function requestState(data) {
       flush();
     }
   }
-  xhr.onerror = xhr.onabort = xhr.ontimeout = failed;
+  xhr.onerror = xhr.onabort = function () { failed('network'); };
+  xhr.ontimeout = function () { failed('timeout'); };
   xhr.onload = function () {
     if (activeRequest !== xhr) return;
-    if (xhr.status < 200 || xhr.status >= 300 || Date.now() - now > 5000) return failed();
+    if (xhr.status < 200 || xhr.status >= 300) return failed(xhr.status?'http':'network',xhr.status);
+    if (Date.now() - now > 5000 || Date.now() < now) return failed('timeout');
     try {
       var state = JSON.parse(xhr.responseText);
       var packet = screenMessage(state);
-      if (!packet) return failed();
+      if (!packet) return failed('invalid');
       activeRequest=null;
-      pendingImage = {packet: packet, cached:cached};
+      sync.serverAt=Date.now();
+      sync.state='queued';
+      pendingImage = {packet: packet, cached:cached, sync:sync};
       flush();
       shareContext(packet,now);
     } catch (e) {
-      failed(); // Keep the last confirmed pet until its local expiry.
+      if (activeRequest===xhr) failed('invalid');
+      else if (sync.state==='queued') sync.state='delivery';
     }
   };
   try {
@@ -457,8 +491,9 @@ function requestState(data) {
     }
     xhr.send();
   } catch (e) {
-    failed();
+    failed('network');
   }
+  return true;
 }
 
 function cancelRequest() {
@@ -557,6 +592,7 @@ function applySettings(next) {
   var changed = options.APIServerUrl !== next.APIServerUrl || options.PebbleID !== next.PebbleID;
   if (changed) {
     clearPrevious = !!(options.APIServerUrl && next.APIServerUrl);
+    sync=emptySync();
     pendingImage = lastLCD = previewPet = previewPower = null;
     cancelRequest();
     lastRequest = 0;
@@ -587,6 +623,13 @@ function applySettings(next) {
 // are pushed to the current face without starting an HTTP request.
 Pebble.addEventListener('configmessage', function (e) {
   var m = e.data || {}, next, id, url, sharing=options.Dashboard;
+  if (m.type==='syncStatus' || m.type==='syncNow') {
+    // Only a deliberate tap can issue a GET. Use the existing link,
+    // throttle and queued transport. Never invent watch samples.
+    var started=m.type==='syncNow' && requestState();
+    e.respond({ok:m.type==='syncStatus' || !!started,sync:syncStatus()});
+    return;
+  }
   var model = platform(), modern = modernDial(model);
   if (m.type === 'load') {
     var weather = currentSky();
@@ -600,7 +643,7 @@ Pebble.addEventListener('configmessage', function (e) {
       APIServerUrl: options.APIServerUrl, hasId: !!options.PebbleID, Dashboard: options.Dashboard,
       MotionMode: options.MotionMode, UseSeconds: options.UseSeconds,
       SwapScreens: options.SwapScreens, PowerHistory: options.PowerHistory,
-      platform: model, lcd: lastLCD,
+      platform: model, lcd: lastLCD, sync:syncStatus(),
       power: previewPower && Date.now()-previewPower.at<125000 ? previewPower : null,
       pet: previewPet && Date.now()-previewPet.at<125000 ? previewPet : null}));
     return;

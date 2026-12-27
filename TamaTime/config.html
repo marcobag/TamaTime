@@ -57,7 +57,11 @@
   #accentLabel { display:flex; align-items:center; gap:9px }
   #swatch { width:17px; height:17px; background:#5fa; border-radius:50%; box-shadow:inset 0 0 0 1px #0003 }
   #originalNote { text-align:center; margin:9px 10px }
-  #feedback.error,#linkStatus.error,#agendaStatus.error { color:var(--error) }
+  #feedback.error,#linkStatus.error,#agendaStatus.error,#syncStatus.error { color:var(--error) }
+  #syncPanel { padding-bottom:16px }
+  #syncPanel dl { display:grid; grid-template-columns:1fr auto; gap:7px; font-size:.9rem; margin:0 }
+  #syncPanel dd { margin:0; text-align:right; font-variant-numeric:tabular-nums }
+  #syncStatus { margin:10px 0 }
   #agendaStatus { padding:0 0 14px; margin-top:0 }
   #retry { width:auto; margin:8px auto; display:block; padding:0 18px }
   summary { list-style:none; cursor:pointer }
@@ -244,6 +248,15 @@
 </fieldset>
 <details id="connection">
   <summary>Collegamento a Beeplet</summary>
+  <div id="syncPanel" hidden>
+    <dl aria-label="Ultimi scambi, ora del telefono">
+      <dt>Richiesta dal Pebble</dt><dd id="watchAt">—</dd>
+      <dt>Risposta del server</dt><dd id="serverAt">—</dd>
+      <dt>Conferma dal Pebble</dt><dd id="deliveredAt">—</dd>
+    </dl>
+    <p id="syncStatus" role="status" aria-live="polite"></p>
+    <button id="syncNow" type="button" aria-describedby="syncStatus">Sincronizza ora</button>
+  </div>
   <p id="oneLink">Collega il quadrante una volta. Beeplet Care usa questo collegamento dopo la tua autorizzazione.</p>
   <form id="form" autocomplete="off">
     <fieldset id="access" disabled>
@@ -374,9 +387,86 @@ async function save() {
   feedback(ok ? 'Impostazioni salvate' : 'Invio non riuscito.', !ok);
 }
 
+const syncMessages = {
+  idle:'In attesa della prima sincronizzazione.',
+  fetching:'Contatto il server…',
+  queued:'Invio i dati al Pebble…',
+  ok:'Il Pebble ha confermato la ricezione dei dati.',
+  network:'Server non raggiungibile. Controlla la rete del telefono.',
+  timeout:'Il server non ha risposto in tempo. Riprova tra poco.',
+  invalid:'Risposta non valida. Controlla l’indirizzo del quadrante.',
+  stale:'I dati sono scaduti. Prova a sincronizzare.',
+  delivery:'Conferma mancante. Attiva Beeplet sul Pebble e controlla il Bluetooth.',
+  http:'Il server ha rifiutato la richiesta.'
+};
+
+function syncNote(text, error = false) {
+  $('syncStatus').textContent = text;
+  $('syncStatus').className = error ? 'error' : '';
+}
+
+function showSync(sync = {}) {
+  const now = new Date();
+  for (const key of ['watchAt','serverAt','deliveredAt']) {
+    const at = new Date(sync[key]);
+    const today = at.toDateString() === now.toDateString();
+    $(key).textContent = Number.isFinite(sync[key]) && sync[key]>0 && Number.isFinite(+at) ?
+      (today ? '' : at.toLocaleDateString('it-IT')+' ') + at.toLocaleTimeString('it-IT',{hour12:false}) : '—';
+  }
+  const state = sync.state==='ok' && now-sync.deliveredAt>=125000 ? 'stale' : sync.state || 'idle';
+  if (state==='http' && Number.isInteger(sync.code) && sync.code>=400 && sync.code<=599) {
+    const hint = [401,403].includes(sync.code) ? 'Controlla indirizzo e ID.' : 'Controlla il server Beeplet.';
+    syncNote('Errore HTTP '+sync.code+'. '+hint, true);
+  } else syncNote(syncMessages[state] || syncMessages.idle, !['idle','fetching','queued','ok'].includes(state));
+}
+
+// Only an explicit tap starts a request. Further checks read phone memory.
+let syncRun = 0;
+function stopSync(message) {
+  ++syncRun;
+  if ($('syncNow').disabled && message) syncNote(message,true);
+  $('syncNow').disabled = false;
+}
+$('syncNow').onclick = async () => {
+  if (!dialReady || !savedID || $('syncPanel').hidden || $('syncNow').disabled ||
+      $('access').disabled || writing || document.hidden || !$('connection').open) return;
+  const run = ++syncRun;
+  $('syncNow').disabled = true;
+  syncNote(syncMessages.fetching);
+  const timeout = setTimeout(() => {
+    if (run===syncRun) stopSync('Conferma non ricevuta in tempo. Riapri le impostazioni per verificare.');
+  },8000);
+  try {
+    let result = await send({type:'syncNow'});
+    while (run===syncRun) {
+      if (!result?.sync) throw new Error();
+      showSync(result.sync);
+      if (!['fetching','queued'].includes(result.sync.state)) {
+        if (result.ok===false) syncNote('Richiesta troppo ravvicinata. Riprova tra qualche secondo.');
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve,700));
+      if (run!==syncRun || document.hidden || !$('connection').open) break;
+      result = await send({type:'syncStatus'});
+    }
+  } catch (e) {
+    if (run===syncRun) syncNote('Attiva Beeplet sul Pebble e riapri le impostazioni.',true);
+  } finally {
+    clearTimeout(timeout);
+    if (run===syncRun) stopSync();
+  }
+};
+function stopHiddenSync() {
+  if (document.hidden || !$('connection').open) stopSync('Controllo interrotto. Riapri le impostazioni per verificare.');
+}
+document.addEventListener('visibilitychange',stopHiddenSync);
+$('connection').addEventListener('toggle',stopHiddenSync);
+
 function editConnection() {
   const url = $('url').value.trim().replace(/\/+$/, '');
   const keep = savedID && savedURL === url;
+  $('syncPanel').hidden = !dialReady || !keep || !!$('key').value;
+  if ($('syncPanel').hidden) stopSync();
   $('key').required = !!url && !keep;
   $('key').disabled = !url;
   $('key').placeholder = keep ? 'ID salvato' : 'Incolla x-pebble-id';
@@ -394,10 +484,12 @@ function connection(url, hasId) {
 }
 
 $('url').oninput = () => { $('key').value = ''; editConnection(); };
+$('key').oninput = editConnection;
 $('jump').onclick = () => { $('connection').open = true; };
 $('form').onsubmit = async event => {
   event.preventDefault();
   if ($('access').disabled || writing) return;
+  stopSync();
   const url = $('url').value.trim().replace(/\/+$/, '');
   $('access').disabled = $('look').disabled = true;
   const status = $('linkStatus');
@@ -408,6 +500,7 @@ $('form').onsubmit = async event => {
     if (!result.ok) throw new Error();
     if (url !== savedURL || $('key').value) {
       lcd = samplePower = samplePet = null;
+      showSync();
       sampleSky={};
       sampleAgenda={};
     }
@@ -462,6 +555,7 @@ async function load() {
     samplePower = settings.power || null;
     samplePet = settings.pet || null;
     connection(settings.APIServerUrl, settings.hasId);
+    showSync(settings.sync);
     $('connection').open = !savedID;
     beforeReset = null;
     updateControls(values());
@@ -853,7 +947,7 @@ Pebble.addEventListener('ready', async e => {
     feedback('Attiva il quadrante Beeplet e riapri le impostazioni per modificarle.');
     try {
       const current = await Pebble.sendMessage('plugin',{type:'status'});
-      if (!dialReady && current.connected) feedback('Beeplet è collegato. Per le modifiche, attiva il quadrante e riapri questa pagina.');
+      if (!dialReady && current.connected) feedback('Collegamento salvato. Attiva il quadrante e riapri le impostazioni per controllare la sincronizzazione.');
     } catch (e) { /* The guidance above still applies. */ }
   }
 });

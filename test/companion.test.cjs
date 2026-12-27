@@ -92,6 +92,7 @@ function phone(saved = valid, rejectPower = false, platform = 'emery', start = 1
     },
     ack() { pending.shift()[0](); },
     nack() { pending.shift()[1](); },
+    advance(ms) { now += ms; },
     request(time = 60000, payload = {RequestState: 1}) {
       now += time;
       emit('appmessage', {payload});
@@ -304,6 +305,171 @@ test('network failures and malformed data leave the last confirmed picture untou
   p.request();
   p.requests.at(-1).respond({motion: image});
   assert.deepEqual(p.sent.at(-1), {MotionData: image});
+});
+
+const syncStatus = p => p.config({type:'syncStatus'}).sync;
+
+test('sync diagnostics distinguish a watch tick, a valid HTTP image and a delivery ACK', () => {
+  const p = phone();
+  p.ack(); // Settings alone are not a delivered image.
+  const initial = syncStatus(p);
+  assert.equal(initial.state, 'fetching');
+  assert.deepEqual([initial.watchAt,initial.serverAt,initial.deliveredAt], [0,0,0]);
+  assert.deepEqual(p.config({type:'load'}).sync, initial);
+  p.requests[0].ontimeout();
+  assert.equal(syncStatus(p).state, 'timeout');
+  p.request();
+  assert.equal(syncStatus(p).watchAt, 160000);
+  p.advance(100);
+  p.requests[1].respond({motion:image});
+  assert.equal(syncStatus(p).state, 'queued');
+  assert.equal(syncStatus(p).serverAt, 160100);
+  assert.equal(syncStatus(p).deliveredAt, 0);
+  p.advance(200);
+  p.ack();
+  const delivered = syncStatus(p);
+  assert.equal(delivered.state, 'ok');
+  assert.deepEqual([delivered.watchAt,delivered.serverAt,delivered.deliveredAt], [160000,160100,160300]);
+  p.requests[0].respond('late response', 403);
+  assert.deepEqual(syncStatus(p), delivered);
+  assert.deepEqual(p.config({type:'load'}).sync, delivered);
+  assert.equal(p.requests.length, 2);
+  assert.equal(p.timers.length, 0);
+});
+
+test('manual sync shares the five-second guard and never reuses watch telemetry', () => {
+  const p=phone();
+  p.ack();
+  p.requests[0].respond({motion:image});
+  p.ack();
+  p.request(60000, {RequestState:0x6d381054, Draws:7});
+  assert.ok(p.requests[1].headers['X-Tama-Power']);
+  p.requests[1].respond('denied: '+ID, 403);
+  const denied=syncStatus(p);
+  assert.equal(denied.state, 'http');
+  assert.equal(denied.code, 403);
+  assert.deepEqual([denied.watchAt,denied.serverAt,denied.deliveredAt],[160000,100000,100000]);
+  assert.deepEqual(Object.keys(denied).sort(), ['code','deliveredAt','serverAt','state','watchAt']);
+  p.advance(4999);
+  assert.equal(p.config({type:'syncNow'}).ok, false);
+  p.advance(1);
+  const manual=p.config({type:'syncNow'});
+  assert.equal(manual.ok, true);
+  assert.equal(manual.sync.state, 'fetching');
+  assert.equal(manual.sync.watchAt, denied.watchAt);
+  assert.equal(p.config({type:'syncNow'}).ok, false);
+  assert.equal(p.requests.length, 3);
+  assert.equal(p.requests[2].url, URL_BASE+'/state');
+  assert.equal(p.requests[2].method, 'GET');
+  assert.deepEqual(p.requests[2].headers,p.requests[0].headers);
+  p.requests[2].respond({motion:image});
+  p.ack();
+  assert.equal(syncStatus(p).state, 'ok');
+  assert.doesNotMatch(JSON.stringify([denied,manual,p.logs,p.urls]), /my-private-watch-id|tama\.example|denied/);
+  assert.equal(p.store.get('TAMATIME_LINK'), JSON.stringify(valid));
+  assert.equal(p.timers.length, 0);
+});
+
+test('calendar-only ACK leaves the connection failure and last confirmed image times intact', () => {
+  const start=localTime(10);
+  const p=phone({...valid,Style:2,Agenda:true},false,'gabbro',start);
+  p.ack();
+  p.subscriptions[0].config.onData({instances:[meeting,lunch]});
+  p.requests[0].respond({motion:image});
+  p.ack();
+  p.request();
+  p.requests[1].onerror();
+  assert.deepEqual(Object.keys(p.sent.at(-1)), ['AgendaData']);
+  p.ack();
+  const status=syncStatus(p);
+  assert.equal(status.state,'network');
+  assert.deepEqual([status.watchAt,status.serverAt,status.deliveredAt],[start+60000,start,start]);
+  assert.doesNotMatch(JSON.stringify(status),/Riunione|Pranzo/);
+  assert.equal(p.requests.length,2);
+  assert.equal(p.timers.length,0);
+});
+
+test('missing callbacks surface on status read alone and a late ACK cannot mask a new failure', () => {
+  const p=phone();
+  p.ack();
+  p.advance(5001);
+  assert.equal(syncStatus(p).state,'timeout');
+  p.requests[0].respond({motion:image});
+  assert.equal(syncStatus(p).serverAt,0);
+  p.request();
+  p.requests[1].respond({motion:image});
+  const [delayedAck]=p.pending.shift();
+  p.advance(15001);
+  assert.equal(syncStatus(p).state,'delivery');
+  assert.equal(p.requests.length,2);
+  assert.equal(p.timers.length,0);
+  p.request();
+  p.requests[2].respond('bad image');
+  delayedAck();
+  assert.equal(syncStatus(p).state,'invalid');
+  assert.equal(syncStatus(p).deliveredAt,0);
+});
+
+test('a delivered but stale pet is distinct from a healthy sync or an undelivered image', () => {
+  for (const [motionFlags,contextFlags] of [[2,0],[0,128]]) {
+    const p=phone();
+    p.ack();
+    const motion=image.slice();
+    motion[1]=motionFlags;
+    const context=[1,3,2,3,14,contextFlags,0,255,255,255,255,0,0];
+    p.requests[0].respond({motion,context});
+    p.advance(200);
+    p.ack();
+    assert.equal(syncStatus(p).state,'stale');
+    assert.equal(syncStatus(p).deliveredAt,100200);
+    p.request();
+    p.requests[1].respond({motion:image});
+    p.ack();
+    assert.equal(syncStatus(p).state,'ok');
+  }
+});
+
+test('a fresh manual image survives the previous image exhausting Bluetooth retries', () => {
+  const p=phone();
+  p.ack();
+  p.requests[0].respond({motion:image});
+  p.advance(5500);
+  assert.equal(p.config({type:'syncNow'}).ok,true);
+  const fresh=[...image,12];
+  p.requests[1].respond({motion:fresh});
+  assert.equal(p.sent.length,2);
+  for (let i=0;i<2;++i) { p.nack(); p.timers.shift()(); }
+  p.nack();
+  assert.deepEqual(p.sent.at(-1),{MotionData:fresh});
+  assert.equal(syncStatus(p).state,'queued');
+  p.ack();
+  assert.equal(syncStatus(p).state,'ok');
+  assert.equal(p.requests.length,2);
+  assert.equal(p.timers.length,0);
+});
+
+test('failed delivery and link changes cannot reuse an old successful sync', () => {
+  const p=phone();
+  p.ack();
+  p.requests[0].respond({motion:image});
+  p.ack();
+  p.request();
+  p.requests[1].respond({motion:image});
+  for (let i=0;i<2;++i) { p.nack(); p.timers.shift()(); }
+  p.nack();
+  assert.equal(syncStatus(p).state,'delivery');
+  assert.equal(syncStatus(p).deliveredAt,100000);
+  assert.equal(p.requests.length,2);
+  p.request();
+  p.save({PebbleID:'replacement'});
+  p.requests[2].respond({motion:image});
+  const reset=syncStatus(p);
+  assert.equal(reset.state,'fetching');
+  assert.deepEqual([reset.watchAt,reset.serverAt,reset.deliveredAt],[0,0,0]);
+  p.save({APIServerUrl:'',PebbleID:''});
+  assert.equal(p.config({type:'syncNow'}).ok,false);
+  assert.equal(syncStatus(p).state,'idle');
+  assert.equal(p.requests.length,4);
 });
 
 test('reject unsafe paths, wrong server settings, missing IDs and malformed saves', () => {
