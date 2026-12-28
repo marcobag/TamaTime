@@ -494,6 +494,29 @@ static void recorded_replay(void) {
   settings_message(false,STILL);
 }
 
+static void replay_controls(void) {
+  settings_message(true,ALWAYS);
+  DictionaryIterator it={0};
+  motion_packet(&it,0,true);
+  Tuple *clip=&it.field[MESSAGE_KEY_ReplayData];
+  const uint8_t frames[]={1,2,1,1,1,5,1,0,128,20,0,20,0,20,0,5,2,0,0,1,64};
+  clip->type=TUPLE_BYTE_ARRAY;
+  clip->length=sizeof(frames);
+  memcpy(clip->value->data,frames,sizeof(frames));
+  prv_inbox_received_handler(&it,NULL);
+  assert(s_replay.running && !s_replay.manual);
+  assert(s_step_timer->due-now_ms==1500);
+  gesture(0,1);
+  assert(s_replay.running && s_replay.manual && pet_lcd()[0][0]);
+  gesture(0,1);
+  assert(s_replay.running);
+  elapse(1560);
+  assert(s_replay.running && pet_lcd()[0][9]);
+  elapse(520);
+  assert(!s_replay.running && s_step_timer && !replay_pending());
+  settings_message(false,STILL);
+}
+
 int main(void) {
   // Cold start with a saved configuration, even if JSReady never arrives.
   persist_write_bool(CONFIGURED_KEY, true);
@@ -518,6 +541,7 @@ int main(void) {
   sitter_shield();
   reconnect();
   recorded_replay();
+  replay_controls();
   deinit();
   assert(!on_tap && !on_light);
   for (int i = 0; i < TIMER_SLOTS; ++i) assert(!timers[i].callback);

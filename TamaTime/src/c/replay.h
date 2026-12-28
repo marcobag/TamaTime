@@ -4,7 +4,7 @@
 enum { REPLAY_BYTES = 400, REPLAY_HEADER = 5, REPLAY_KEEP = 300 };
 typedef struct {
   uint32_t id;
-  time_t received;
+  time_t received, started;
   uint16_t size, offset;
   uint8_t bytes[REPLAY_BYTES], lcd[64], profile, stage;
   bool running, manual, offered, seen;
@@ -44,6 +44,13 @@ static unsigned replay_decode(Replay *r, bool lcd[16][32]) {
       r->lcd[index]=r->bytes[r->offset++];
     }
   }
+  // The recorder can sample the same LCD several times. Show it as one
+  // pause, with no redraws for duplicate observations.
+  while (r->offset+1<r->size && r->bytes[r->offset+1]==0) {
+    hold+=100*r->bytes[r->offset];
+    r->offset+=2;
+  }
+  if (hold>1500) hold=1500;
   for (unsigned y=0;y<16;y++)
     for (unsigned x=0;x<32;x++)
       lcd[y][x]=(r->lcd[y*4+(x>>3)] & (128u>>(x&7)))!=0;

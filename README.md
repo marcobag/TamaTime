@@ -7,7 +7,7 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 6.3
+## Beeplet 6.3.1
 
 Upgrade only **Beeplet** in place. The watchface UUID, the existing
 AppMessage keys, server connection, saved preferences and Beeplet Care
@@ -22,7 +22,9 @@ recording of a confirmed hatch or evolution. The recording uses frames
 already observed by the server, or frames saved in the Diary when only
 those remain. A wrist gesture replays the clip once from the beginning
 during the five minutes after delivery. Continuous mode also plays it
-once on arrival. Static mode keeps its stationary picture. The agenda
+once on arrival. Static mode keeps its stationary picture. During automatic playback a gesture restarts it from the beginning.
+A second deliberate gesture can exit a manual replay. Repeated static
+frames share one pause so the display remains responsive. The agenda
 uses the following gesture. A new stage, connection, pause or invalid
 packet cannot reuse a clip from a different pet.
 

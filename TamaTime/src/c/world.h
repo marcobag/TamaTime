@@ -88,6 +88,7 @@ static void status_strip(GContext *ctx,int cx,int y,bool configured,bool stale,b
   else if (attention) msg="TI CERCA";
   else if (s_prefs.info==2 || (full_agenda && s_prefs.info!=1)) msg="";
   else if (s_prefs.info==1 && valid && s_detail[1]<=4 && s_detail[2]<=4) msg=NULL;
+  else if (s_replay.running) msg="RIPRODUZIONE";
   else if (replay_pending()) msg="GESTO PER RIVEDERE";
   else if (celebrate()) msg="EVOLUZIONE!";
   else if (flags&1) {

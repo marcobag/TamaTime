@@ -296,6 +296,17 @@ static bool replay_pending(void) {
     s_mode!=STILL && now>=s_replay.received && now-s_replay.received<REPLAY_KEEP;
 }
 
+static void exit_replay(void) {
+  cancel_timer(&s_step_timer);
+  if (s_replay.manual) s_replay.seen=true;
+  s_replay.running=false;
+  s_index=0;
+  if (glancing() && s_replay.manual) s_glance_ms=GLANCE_MS;
+  schedule_step();
+  update_listening();
+  refresh_pet();
+}
+
 static void replay_advance(void *data) {
   (void)data;
   s_step_timer=NULL;
@@ -306,14 +317,9 @@ static void replay_advance(void *data) {
       refresh_pet();
       s_step_timer=app_timer_register(hold,replay_advance,NULL);
       if (s_step_timer) return;
-    } else if (s_replay.manual) s_replay.seen=true;
+    }
   }
-  s_replay.running=false;
-  s_index=0;
-  if (glancing() && s_replay.manual) s_glance_ms=GLANCE_MS;
-  schedule_step();
-  update_listening();
-  refresh_pet();
+  exit_replay();
 }
 
 static bool play_replay(bool manual) {
@@ -324,6 +330,7 @@ static bool play_replay(bool manual) {
   sync_sleep_timer();
 #endif
   s_replay.manual=manual;
+  s_replay.started=time(NULL);
   s_replay.offered=true;
   s_replay.offset=REPLAY_HEADER;
   memset(s_replay.lcd,0,sizeof(s_replay.lcd));
@@ -442,7 +449,17 @@ static void gesture(AccelAxisType axis, int32_t direction) {
     return;
   }
 #endif
-  if (s_replay.running || play_replay(true)) return;
+  if (s_replay.running) {
+    if (!s_replay.manual) {
+      suspend_playback();
+      play_replay(true);
+    } else {
+      time_t now=time(NULL);
+      if (now<s_replay.started || now-s_replay.started>=2) exit_replay();
+    }
+    return;
+  }
+  if (play_replay(true)) return;
   time_t now = time(NULL);
   if (peek && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
       (now < s_last_gesture || now - s_last_gesture >= 2)) {
