@@ -465,6 +465,35 @@ static void reconnect(void) {
   settings_message(false,STILL);
 }
 
+static void recorded_replay(void) {
+  settings_message(true,ALWAYS);
+  DictionaryIterator it={0};
+  motion_packet(&it,0,true);
+  Tuple *clip=&it.field[MESSAGE_KEY_ReplayData];
+  const uint8_t frames[]={1,1,1,1,1,2,1,0,128,2,2,0,0,1,64};
+  clip->type=TUPLE_BYTE_ARRAY;
+  clip->length=sizeof(frames);
+  memcpy(clip->value->data,frames,sizeof(frames));
+  prv_inbox_received_handler(&it,NULL);
+  assert(s_replay.running && pet_lcd()[0][0]);
+  elapse(220);
+  assert(s_replay.running && pet_lcd()[0][9]);
+  receive(0,true);
+  assert(s_replay.running && pet_lcd()[0][9]);
+  elapse(200);
+  assert(!s_replay.running && s_step_timer && replay_pending());
+  gesture(0,1);
+  assert(s_replay.running);
+  elapse(450);
+  assert(!s_replay.running && !replay_pending() && s_step_timer);
+  prv_inbox_received_handler(&it,NULL);
+  assert(!s_replay.running && !replay_pending());
+  clip->value->data[8]=255;
+  clip->value->data[7]=64;
+  assert(!replay_valid(clip->value->data,clip->length));
+  settings_message(false,STILL);
+}
+
 int main(void) {
   // Cold start with a saved configuration, even if JSReady never arrives.
   persist_write_bool(CONFIGURED_KEY, true);
@@ -488,6 +517,7 @@ int main(void) {
   seconds_recovery();
   sitter_shield();
   reconnect();
+  recorded_replay();
   deinit();
   assert(!on_tap && !on_light);
   for (int i = 0; i < TIMER_SLOTS; ++i) assert(!timers[i].callback);

@@ -34,7 +34,8 @@
             "ContextData",
             "WeatherData",
             "DialPrefs",
-            "AgendaData"
+            "AgendaData",
+            "ReplayData"
         ],
         "projectType": "native",
         "resources": {
@@ -269,5 +270,5 @@
             ]
         }
     },
-    "version": "6.2.1"
+    "version": "6.3.0"
 }

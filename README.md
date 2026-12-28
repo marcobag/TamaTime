@@ -7,13 +7,31 @@ for the Beeplet server and Pebble. It uses its own UUID, leaving the original fa
 and [TE4P](https://github.com/StefanBauwens/Tamagotchi-Emulator-Pebble) intact.
 No firmware, personal credentials, watch IDs or game saves are included.
 
-## Beeplet 6.2.1
+## Beeplet 6.3
 
 Upgrade only **Beeplet** in place. The watchface UUID, the existing
 AppMessage keys, server connection, saved preferences and Beeplet Care
 interface are unchanged. Care 5.0 and 5.4 work with this release.
 For a first installation, add Care if you want quick care. Configure only
 the watchface. Seconds are off by default and a 5.6 opt-in carries over.
+
+### Growth replay
+
+With a compatible Beeplet server, the next minute sync can carry a short
+recording of a confirmed hatch or evolution. The recording uses frames
+already observed by the server, or frames saved in the Diary when only
+those remain. A wrist gesture replays the clip once from the beginning
+during the five minutes after delivery. Continuous mode also plays it
+once on arrival. Static mode keeps its stationary picture. The agenda
+uses the following gesture. A new stage, connection, pause or invalid
+packet cannot reuse a clip from a different pet.
+
+The server supplies this optional field when the phone sends
+`X-Tama-Replay: 1`. There is no separate request for a clip. The phone
+keeps the existing message size limits and can use a still alongside
+a large recording. The usual walk returns on a later refresh when a
+validated cycle exists. Older servers continue to supply their usual
+walk and still images.
 
 ### Oggi on Time 2 and Round 2
 

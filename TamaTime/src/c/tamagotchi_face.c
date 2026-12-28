@@ -1,5 +1,6 @@
 #include <pebble.h>
 #include "motion.h"
+#include "replay.h"
 
 #define MEM_BUFFER_SIZE 464
 #define LCD_WIDTH 32
@@ -21,6 +22,7 @@ static bool s_showingAttentionIcon, s_configured, s_swap;
 static bool s_time_on_big_screen = true;
 static bool s_screen_buffer[LCD_HEIGHT][LCD_WIDTH];
 static Motion s_motion;
+static Replay s_replay;
 // Only an actual, validated walk sets this timestamp. Never persist poses.
 static time_t s_walk_at;
 static bool s_bridging;
@@ -234,7 +236,7 @@ static bool sleep_enabled(void) {
 }
 
 static bool sleep_playing(void) {
-  return !s_detail_timer && sleep_enabled() && (!glancing() || s_glance_ms);
+  return !s_replay.running && !s_detail_timer && sleep_enabled() && (!glancing() || s_glance_ms);
 }
 
 static void sleep_timeout(void *data);
@@ -288,6 +290,47 @@ static void recover_seconds(void *data) {
     s_first_second=app_timer_register(1000,recover_seconds,NULL);
 }
 
+static bool replay_pending(void) {
+  time_t now=time(NULL);
+  return s_replay.size && !s_replay.seen && s_configured && !s_stale && !s_low &&
+    s_mode!=STILL && now>=s_replay.received && now-s_replay.received<REPLAY_KEEP;
+}
+
+static void replay_advance(void *data) {
+  (void)data;
+  s_step_timer=NULL;
+  if (s_focused && s_replay.running && replay_pending()) {
+    unsigned hold=replay_decode(&s_replay,pet_lcd());
+    if (hold) {
+      if (s_draws<UINT16_MAX) ++s_draws;
+      refresh_pet();
+      s_step_timer=app_timer_register(hold,replay_advance,NULL);
+      if (s_step_timer) return;
+    } else if (s_replay.manual) s_replay.seen=true;
+  }
+  s_replay.running=false;
+  s_index=0;
+  if (glancing() && s_replay.manual) s_glance_ms=GLANCE_MS;
+  schedule_step();
+  update_listening();
+  refresh_pet();
+}
+
+static bool play_replay(bool manual) {
+  if (!s_focused || s_detail_timer || s_replay.running || !replay_pending()) return false;
+  suspend_playback();
+  s_replay.running=true;
+#ifdef HAS_STUDIO
+  sync_sleep_timer();
+#endif
+  s_replay.manual=manual;
+  s_replay.offered=true;
+  s_replay.offset=REPLAY_HEADER;
+  memset(s_replay.lcd,0,sizeof(s_replay.lcd));
+  replay_advance(NULL);
+  return true;
+}
+
 static void advance(void *data) {
   s_step_timer = NULL;
   if (bridge_expired()) {
@@ -310,6 +353,7 @@ static void advance(void *data) {
 
 // Each timer belongs to the current pose. No timer runs at rest.
 static void schedule_step(void) {
+  if (s_replay.running) return;
   cancel_timer(&s_step_timer);
   if (bridge_expired()) return;
 #ifdef HAS_STUDIO
@@ -363,6 +407,7 @@ static void close_details(void *data) {
   bool play=s_deferred_glance;
   s_deferred_glance=false;
   if (s_focused && s_configured && !s_stale) {
+    if (!glancing() && !s_replay.offered && play_replay(false)) return;
     if (!glancing() && s_mode!=STILL) schedule_step();
     else if (play) glance();
     update_listening();
@@ -397,6 +442,7 @@ static void gesture(AccelAxisType axis, int32_t direction) {
     return;
   }
 #endif
+  if (s_replay.running || play_replay(true)) return;
   time_t now = time(NULL);
   if (peek && !s_detail_timer && (now < s_last_look || now - s_last_look >= 8) &&
       (now < s_last_gesture || now - s_last_gesture >= 2)) {
@@ -423,13 +469,14 @@ static void light_changed(bool on) {
     return;
   }
 #endif
+  if (on && glancing() && !s_replay.offered && play_replay(false)) return;
   if (on && (s_mode == ON_LIGHT || (automatic_on_battery() && s_power.charge_percent > 20))) glance();
 }
 #endif
 
 static void update_listening(void) {
   bool ready = playable() && !s_stale && s_focused && !s_low;
-  bool tap = ready && (s_mode == ON_GESTURE || automatic_on_battery());
+  bool tap = (s_focused && replay_pending()) || (ready && (s_mode == ON_GESTURE || automatic_on_battery()));
 #ifdef HAS_STUDIO
   sync_sleep_timer();
   tap |= can_peek() || agenda_peek();
@@ -450,6 +497,10 @@ static void update_listening(void) {
 }
 
 static void suspend_playback(void) {
+  if (s_replay.running) {
+    s_replay.running=false;
+    motion_frame(&s_motion,s_index,pet_lcd());
+  }
   cancel_timer(&s_step_timer);
   s_glance_ms = 0;
 }
@@ -469,6 +520,7 @@ static void focus_changed(bool focused) {
     cancel_timer(&s_first_second);
     suspend_playback();
   }
+  else if (!s_replay.offered && !glancing() && play_replay(false)) update_listening();
   else if ((s_mode == ALWAYS || (s_mode == AUTO && !automatic_on_battery())) && s_motion.count && !s_stale) schedule_step();
   update_listening();
 }
@@ -611,7 +663,13 @@ static void accept_motion(const uint8_t *bytes, uint16_t len, DictionaryIterator
   if (!alive || profile != s_motion.profile) s_celebrate = 0;
   s_was_alive = alive;
 #endif
-  if (keep || (transient && blank)) {
+  if (s_replay.size && ((s_motion.flags & (MOTION_STALE | MOTION_PAUSED)) ||
+      s_motion.profile!=s_replay.profile || s_motion.stage!=s_replay.stage ||
+      (s_detail[0] && (s_detail[5]&0xE8)))) {
+    if (s_replay.running) suspend_playback();
+    s_replay.size=0;
+  }
+  if (s_replay.running || keep || (transient && blank)) {
     mark_received((s_motion.flags & MOTION_ATTENTION)!=0,s_motion.flags);
     return;
   }
@@ -680,6 +738,7 @@ static void configure(DictionaryIterator *iter, bool configured) {
     suspend_playback();
   }
   if (!configured) {
+    memset(&s_replay,0,sizeof(s_replay));
 #if defined(HAS_STUDIO) || defined(TEST_BACKLIGHT)
     s_last_sync = 0;
     s_last_request = 0;
@@ -798,6 +857,22 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple *packet = dict_find(iter, MESSAGE_KEY_MotionData);
   if (packet && packet->type == TUPLE_BYTE_ARRAY) {
     accept_motion(packet->value->data, packet->length, iter);
+    Tuple *replay=dict_find(iter,MESSAGE_KEY_ReplayData);
+    if (replay && replay->type==TUPLE_BYTE_ARRAY && replay_valid(replay->value->data,replay->length) &&
+        !s_stale && !(s_motion.flags&MOTION_PAUSED) && s_motion.profile &&
+        !(s_detail[0] && (s_detail[5]&0xE8))) {
+      const uint8_t *bytes=replay->value->data;
+      uint32_t id=replay_id(bytes);
+      if (id!=s_replay.id) {
+        if (s_replay.running) suspend_playback();
+        s_replay=(Replay){.id=id,.received=time(NULL),.size=replay->length,
+                          .profile=s_motion.profile,.stage=s_motion.stage};
+        memcpy(s_replay.bytes,bytes,replay->length);
+        if (!glancing()) play_replay(false);
+        update_listening();
+        refresh_status();
+      }
+    }
     return;
   }
   // Old Beeplet servers have no motion header. Preserve their original LCD.
@@ -806,6 +881,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   if (ram && ram->type == TUPLE_BYTE_ARRAY && ram->length == MEM_BUFFER_SIZE &&
       attention && attention->length) {
     suspend_playback();
+    memset(&s_replay,0,sizeof(s_replay));
     s_motion.count = 0;
     s_bridging=false;
     cancel_timer(&s_detail_timer);
@@ -827,6 +903,11 @@ static void refresh_clock(void) {
   if (s_prev_minute >= 0 && minute != s_prev_minute) {
     if (bridge_expired()) update_listening();
     requestStateFromServer();
+  }
+  if (minute!=s_prev_minute && s_replay.size && !s_replay.running &&
+      (now<s_replay.received || now-s_replay.received>=REPLAY_KEEP)) {
+    s_replay.size=0;
+    update_listening();
   }
   s_prev_minute = minute;
   refresh_status();

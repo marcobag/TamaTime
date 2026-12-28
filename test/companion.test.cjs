@@ -174,7 +174,7 @@ test('one read-only fetch at startup, no overlapping fetch or watch transfer, no
   const first = p.requests[0];
   assert.equal(first.method, 'GET');
   assert.equal(first.url, URL_BASE + '/state');
-  assert.deepEqual(first.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1'});
+  assert.deepEqual(first.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1', 'X-Tama-Replay': '1'});
   assert.equal(first.timeout, 5000);
   p.request(100);
   first.respond({motion: image, memory: [123], personal: 'private-state'});
@@ -210,7 +210,7 @@ test('watch activity rides one minute fetch, supports named and numeric keys and
     p.request(60000, payload);
     const xhr = p.requests.at(-1);
     assert.equal(xhr.url, URL_BASE + '/state');
-    assert.deepEqual(xhr.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1', 'X-Tama-Power': header});
+    assert.deepEqual(xhr.headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1', 'X-Tama-Replay': '1', 'X-Tama-Power': header});
     xhr.ontimeout();
   }
   p.request();
@@ -245,7 +245,7 @@ test('light mode and privacy settings survive upgrade, restart and older config 
   restarted.ack();
   const data = {RequestState: 0x539f2fcd, Draws: 8};
   restarted.request(60000, data);
-  assert.deepEqual(restarted.requests[1].headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1'});
+  assert.deepEqual(restarted.requests[1].headers, {'x-pebble-id': ID, 'X-Tama-Motion': '1', 'X-Tama-Context': '1', 'X-Tama-Replay': '1'});
   restarted.save({PebbleID: '', Studio: true, PowerHistory: true});
   assert.equal(restarted.requests.length, 2);
   restarted.ack();
@@ -1333,4 +1333,26 @@ test('Oggi preserves 63-byte titles, marks longer ones and masks all three witho
     assert.doesNotMatch(JSON.stringify([[...p.store],p.logs,p.requests,p.urls,p.config({type:'load'})]),/([A-F])\1{40}/);
     assert.equal(p.timers.length,0);
   }
+});
+
+test('a milestone shares the minute response and is sent only once after the watch ACK', () => {
+  const p = phone({...valid, Style:2, Weather:true, Agenda:true}, false, 'emery', localTime(10,1));
+  p.ack();
+  p.subscriptions[1].config.onData({instances:[meeting,lunch,training].map((e,i)=>
+    ({properties:{...e.properties,name:{longText:{text:'A'.repeat(60)+i}}}}))});
+  const motion = [1,0,1,3,...Array(444).fill(0)];
+  const replay = [1,1,0,0,0,4,0,4,1,0,128,...Array(389).fill(0)];
+  const context = [1,3,2,3,14,0,0,255,255,255,255,0,0];
+  p.requests[0].respond({motion,replay,context});
+  const first = p.sent.at(-1);
+  assert.deepEqual(first.ReplayData,replay);
+  assert.equal(first.MotionData.length,70);
+  assert.equal(first.AgendaData[5],3);
+  assert.ok(1+Object.values(first).reduce((n,v)=>n+7+v.length,0)<=768);
+  p.ack();
+  p.request();
+  p.requests[1].respond({motion,replay,context});
+  assert.equal(p.sent.at(-1).ReplayData,undefined);
+  assert.deepEqual(p.sent.at(-1).MotionData,motion);
+  assert.equal(p.requests.length,2);
 });

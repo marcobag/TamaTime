@@ -17,7 +17,7 @@ enum { MESSAGE_KEY_JSReady, MESSAGE_KEY_Configured, MESSAGE_KEY_MotionData,
        MESSAGE_KEY_STATEmemory, MESSAGE_KEY_STATEshowing_attention_icon,
        MESSAGE_KEY_UseSeconds, MESSAGE_KEY_SwapScreens, MESSAGE_KEY_MotionMode,
        MESSAGE_KEY_RequestState, MESSAGE_KEY_Draws, MESSAGE_KEY_DialPrefs,
-       MESSAGE_KEY_ContextData, KEY_COUNT };
+       MESSAGE_KEY_ContextData, MESSAGE_KEY_ReplayData, KEY_COUNT };
 
 // Timers are one-shot. Callbacks run at their deadline and can re-arm themselves.
 typedef struct { unsigned due; void (*callback)(void *); void *data; } AppTimer;

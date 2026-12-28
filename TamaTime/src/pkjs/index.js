@@ -28,6 +28,7 @@ function syncStatus() {
 }
 var sending = null;
 var pendingImage = null;
+var lastReplay = 0;
 var pendingOptions = false;
 var pendingSky = false;
 var clearAgenda = false;
@@ -287,7 +288,7 @@ function flush() {
   if (!(clearPrevious || pendingOptions || pendingImage)) return;
   var version = revision;
   var key = clearPrevious ? 'clear' : pendingOptions ? 'settings' : 'image';
-  var payload, cached = false, imageSync = null;
+  var payload, cached = false, imageSync = null, replay = null;
   if (key === 'clear') {
     payload = { Configured: 0 };
   } else if (key === 'settings') {
@@ -301,6 +302,7 @@ function flush() {
     payload = pendingImage.packet;
     cached = pendingImage.cached;
     imageSync = pendingImage.sync;
+    replay = pendingImage.replay;
     pendingImage = null;
     // Sample at send time. An image queued behind a preference update
     // cannot undo the selected scene or revive disabled weather.
@@ -339,6 +341,7 @@ function flush() {
             (payload.ContextData && (payload.ContextData[5]&128))) ? 'stale' : 'ok';
         }
         if (payload.AgendaData) agenda.accepted(payload.AgendaData);
+        if (payload.ReplayData) lastReplay = replay.id;
       }
       sending = null;
       flush();
@@ -348,6 +351,14 @@ function flush() {
       // after a permission change or an expired calendar subscription.
       if (key !== 'clear' && agendaEnabled()) payload.AgendaData=agenda.packet(cached);
       else if (key==='settings' && clearAgenda) payload.AgendaData=[0];
+      if (replay && replay.id>lastReplay) {
+        payload.ReplayData = replay.data;
+        // Reserve room for the event, existing weather and the agenda.
+        // On this one reply the confirmed still can substitute for the walk.
+        var limit = modernDial(platform()) ? 768 : 640;
+        var size = 1 + Object.keys(payload).reduce(function (n,k) { return n+7+payload[k].length; },0);
+        if (size>limit) payload.MotionData = payload.MotionData.slice(0,68).concat([0,0]);
+      }
       Pebble.sendAppMessage(payload, function () { finish(true); }, function () { finish(false); });
     } catch (e) {
       finish(false);
@@ -433,6 +444,15 @@ function shareContext(packet,at) {
   } catch (e) { /* A storage failure never delays a frame. */ }
 }
 
+function receivedReplay(state,packet) {
+  var clip = state.replay;
+  if (!packet.MotionData || !packet.MotionData[2] || (packet.MotionData[1]&6) ||
+      options.MotionMode===2 || !bytes(clip,9,400) || clip[0]!==1) return null;
+  var id = (clip[1] | (clip[2]<<8) | (clip[3]<<16) | (clip[4]<<24)) >>> 0;
+  if (id<=lastReplay) return null;
+  return {id:id,data:clip};
+}
+
 function requestState(data) {
   var now = Date.now();
   if (data && options.APIServerUrl) sync.watchAt=now;
@@ -471,7 +491,7 @@ function requestState(data) {
       activeRequest=null;
       sync.serverAt=Date.now();
       sync.state='queued';
-      pendingImage = {packet: packet, cached:cached, sync:sync};
+      pendingImage = {packet: packet, cached:cached, sync:sync,replay:receivedReplay(state,packet)};
       flush();
       shareContext(packet,now);
     } catch (e) {
@@ -484,6 +504,7 @@ function requestState(data) {
     xhr.timeout = 5000;
     xhr.setRequestHeader('x-pebble-id', options.PebbleID);
     xhr.setRequestHeader('X-Tama-Motion', '1');
+    try { if (options.MotionMode!==2) xhr.setRequestHeader('X-Tama-Replay', '1'); } catch (e) {}
     try { xhr.setRequestHeader('X-Tama-Context', '1'); } catch (e) {}
     var power = powerHeader(data);
     if (power) {
@@ -593,6 +614,7 @@ function applySettings(next) {
   if (changed) {
     clearPrevious = !!(options.APIServerUrl && next.APIServerUrl);
     sync=emptySync();
+    lastReplay=0;
     pendingImage = lastLCD = previewPet = previewPower = null;
     cancelRequest();
     lastRequest = 0;
